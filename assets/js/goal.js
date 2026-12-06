@@ -42,7 +42,8 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   function fmt(value) {
@@ -462,7 +463,7 @@
       };
       return hasInteger
         ? LPC.solver.solveInteger(lpModel, { nodeLimit: opts.nodeLimit })
-        : LPC.solver.solveLP(lpModel, {});
+        : LPC.solver.solveLP(lpModel, { checkAlternative: false });
     }
 
     function zeroObjective() {
@@ -490,6 +491,16 @@
 
       if (lp.status === 'limit') {
         hitLimit = true;
+      }
+      if (lp.status === 'limit' && !lp.x) {
+        /* 分支定界停下來時還沒找到整數解：不是無解，是算不完 */
+        return {
+          ok: false,
+          status: 'error',
+          steps: steps,
+          warnings: compiled.warnings,
+          errors: [(level ? level.name + '：' : '') + (lp.message || '分支定界達到上限，仍未找到整數解。')]
+        };
       }
       if (!lp || lp.status === 'infeasible' || !lp.x) {
         return {

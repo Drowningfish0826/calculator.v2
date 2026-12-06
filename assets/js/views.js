@@ -258,7 +258,7 @@
           '<tr' + (variable.value.isPos() ? ' class="row-binding"' : '') + '>' +
           '<td class="strong">' + h(modelLib.variableLabel(model, variable.index)) + '</td>' +
           '<td class="num">' + fmtGrouped(variable.value) + '</td>' +
-          '<td class="num muted">' + (info.variableUnit ? info.variableUnit : '—') + '</td>' +
+          '<td class="num muted">' + (info.variableUnit ? h(info.variableUnit) : '—') + '</td>' +
           '<td>' + typeLabel + '</td>' +
           '<td>' + statusTagHTML + '</td>' +
           '<td class="num">' + reducedText + '</td>' +
@@ -320,13 +320,29 @@
         .join('') +
       '</div>' +
       detailBlock +
+      (result.unproven
+        ? '<div class="callout is-warn"><div class="callout-title">尚未證明是最佳整數解</div>' +
+          '分支定界在' + (result.timedOut ? '時間上限' : '節點上限') + '內停止，這是目前找到最好的整數解，' +
+          '真正的最佳值可能更好。可以加上更多限制縮小搜尋範圍後再求解。</div>'
+        : '') +
       (result.alternative
         ? '<div class="callout"><div class="callout-title">多重最佳解</div>' +
-          '非基變數 ' +
-          h(result.alternativeVariables.map(function (index) {
-            return model.varNames[index];
-          }).join('、')) +
-          ' 的檢定數為 0，表示存在另一組同樣好的解；在不改變目標值的前提下，可依其他管理條件調整。</div>'
+          (result.alternativeVariables && result.alternativeVariables.length
+            ? '非基變數 ' +
+              h(result.alternativeVariables.map(function (index) {
+                return model.varNames[index];
+              }).join('、')) +
+              ' 的檢定數為 0，'
+            : '') +
+          '存在其他目標值相同的最佳解' +
+          (result.alternativeExample
+            ? '，例如 ' +
+              h(model.varNames.map(function (name, index) {
+                return modelLib.variableLabel(model, index) + ' = ' + modelLib.fmt(result.alternativeExample[index]);
+              }).join('、')) +
+              '（Z 同樣是 ' + fmtGrouped(result.z) + '）'
+            : '') +
+          '；兩組解連線上的每一點也都是最佳解，可依其他管理條件挑選。</div>'
         : '') +
       '<div class="section-divider">管理意涵</div>' +
       '<div class="notes">' + notes + '</div>' +
@@ -450,7 +466,7 @@
       .join('');
 
     var description = result.integer
-      ? '以下數值取自整數規劃的根節點 LP 鬆弛，僅供方向性參考；整數問題的敏感度並非連續可微。'
+      ? '以下數值取自分支定界最後一個節點的 LP（含分支條件），僅供方向性參考；整數問題沒有連續的影子價格與允許範圍。'
       : '以下是「一次只改一個參數、其他條件不變」的局部敏感度，也是管理者判斷「該往哪裡加資源」的主要依據。';
 
     return (
@@ -879,7 +895,7 @@
       h(info.objectiveLabel) +
       ' Z* = <b>' +
       fmtGrouped(result.z) +
-      (info.objectiveUnit ? ' ' + info.objectiveUnit : '') +
+      (info.objectiveUnit ? ' ' + h(info.objectiveUnit) : '') +
       '</b>，' +
       (result.integer ? '此為整數最佳解。' : '以單純形法求得，全程為精確有理數運算。') +
       '</p>';

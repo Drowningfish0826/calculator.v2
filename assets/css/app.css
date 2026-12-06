@@ -3511,7 +3511,6 @@ body:not(.show-tips) .tip {
 
 .play-frame {
   min-width: 0;
-  touch-action: none;
   user-select: none;
 }
 
@@ -3530,6 +3529,15 @@ body:not(.show-tips) .tip {
   stroke-width: 16;
   cursor: grab;
   pointer-events: stroke;
+  /* 只有按在線上才攔下觸控，其他地方滑動仍可捲動頁面 */
+  touch-action: none;
+}
+
+/* 手機、平板：手指比滑鼠粗，可拖曳的範圍加寬 */
+@media (pointer: coarse) {
+  .graph-svg .constraint-hit {
+    stroke-width: 34;
+  }
 }
 
 .graph-svg .constraint-hit:hover {

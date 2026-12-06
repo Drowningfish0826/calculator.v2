@@ -993,6 +993,8 @@
 
       var sentenceHasCue = USAGE_CUE_RE.test(sentence);
       var context = null;
+      /* 「桌子需木材 3 單位，椅子需 2 單位」：後半句省略了資源名稱，沿用同一句裡同單位的上一個資源 */
+      var lastNamedByUnit = {};
       partsBySentence[sentenceIndex].forEach(function (part, partIndex) {
         var clause = part.t;
         if (isConsumed(sentenceIndex, partIndex)) {
@@ -1022,6 +1024,12 @@
           return;
         }
         amounts.forEach(function (amount) {
+          if (amount.guessed && lastNamedByUnit[amount.unit]) {
+            amount.name = lastNamedByUnit[amount.unit];
+            amount.guessed = false;
+          } else if (!amount.guessed) {
+            lastNamedByUnit[amount.unit] = amount.name;
+          }
           context.forEach(function (productIndex) {
             recordUsage(productIndex, amount);
           });
@@ -1973,6 +1981,380 @@
     };
   }
 
+  /* --------------------------------------------------------------------- */
+  /* 代數式格式：課本常見的寫法                                            */
+  /*   max z = 3x1 + 5x2                                                   */
+  /*   s.t. x1 + x2 <= 4 / 2x1 + 3x2 <= 12 / x1, x2 >= 0                   */
+  /* --------------------------------------------------------------------- */
+
+  var ALG_SENSE_RE = /^(?:目標(?:函數|式)?\s*[:：]?\s*)?(max(?:imi[sz]e)?|min(?:imi[sz]e)?|最大化|最小化|極大化|極小化)(?![a-z])\s*[:：]?\s*(?:[A-Za-z]\w*\s*=(?![=<>]))?\s*(.*)$/i;
+  var ALG_PREFIX_RE = /^(?:s\.?\s*t\.?|subject\s+to|受限於|限制(?:式|條件)?)\s*[:：]?\s*/i;
+  var ALG_OP_RE = /<=|>=|=<|=>|≤|≥|≦|≧|<|>|=/g;
+  var ALG_SUBSCRIPTS = { '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4', '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9' };
+
+  function algebraicNormalize(line) {
+    return String(line)
+      .replace(/[\uff01-\uff5e]/g, function (ch) {
+        return String.fromCharCode(ch.charCodeAt(0) - 0xfee0);
+      })
+      .replace(/[₀-₉]/g, function (ch) {
+        return ALG_SUBSCRIPTS[ch];
+      })
+      .replace(/[−–—－]/g, '-')
+      .replace(/＋/g, '+')
+      .replace(/[×·⋅]/g, '*')
+      .replace(/／/g, '/')
+      .replace(/＝/g, '=')
+      .replace(/＜/g, '<')
+      .replace(/＞/g, '>')
+      .replace(/，/g, ',')
+      .replace(/：/g, ':')
+      .replace(/（/g, '(')
+      .replace(/）/g, ')')
+      .trim();
+  }
+
+  /** 解析一次式，例如「3x1 - 1/2x2 + 4」。回傳 { coef: {名稱: Frac}, order: [名稱], constant: Frac }，看不懂就回傳 null */
+  function parseLinearExpression(raw) {
+    var Frac = LPC.Frac;
+    var text = String(raw)
+      .replace(/\s+/g, '')
+      .replace(/\((\d+(?:\.\d+)?\/\d+(?:\.\d+)?)\)/g, '$1');
+    if (!text) {
+      return null;
+    }
+    var term = /([+-]?)((?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?(?:\/(?:\d+(?:\.\d+)?|\.\d+))?)?(\*?)([A-Za-z][A-Za-z0-9_]*)?/y;
+    var coef = {};
+    var order = [];
+    var constant = Frac.zero();
+    var position = 0;
+    while (position < text.length) {
+      term.lastIndex = position;
+      var match = term.exec(text);
+      if (!match || !match[0] || (!match[2] && !match[4]) || (match[3] && (!match[2] || !match[4]))) {
+        return null;
+      }
+      if (position > 0 && !match[1]) {
+        return null;
+      }
+      var value;
+      try {
+        value = match[2] ? Frac.parse(match[2]) : Frac.one();
+      } catch (error) {
+        return null;
+      }
+      if (match[1] === '-') {
+        value = value.neg();
+      }
+      if (match[4]) {
+        if (!coef[match[4]]) {
+          coef[match[4]] = Frac.zero();
+          order.push(match[4]);
+        }
+        coef[match[4]] = coef[match[4]].add(value);
+      } else {
+        constant = constant.add(value);
+      }
+      position = term.lastIndex;
+    }
+    return { coef: coef, order: order, constant: constant };
+  }
+
+  function algebraicOp(symbol) {
+    if (symbol === '<=' || symbol === '=<' || symbol === '≤' || symbol === '≦' || symbol === '<') {
+      return '<=';
+    }
+    if (symbol === '>=' || symbol === '=>' || symbol === '≥' || symbol === '≧' || symbol === '>') {
+      return '>=';
+    }
+    return '=';
+  }
+
+  var ALG_INTEGER_RE = /^(?:(?:integer|int|整數(?:變數)?)\s*[:：]?\s*([A-Za-z][\w\s,、]*)|([A-Za-z][\w\s,、]*?)\s*(?:為|是|都是|皆為)?\s*(?:整數|integers?|∈\s*[ZℤN]))$/i;
+  var ALG_BINARY_RE = /^(?:(?:binary|bin|0-1|二元)(?:\s*變數)?\s*[:：]?\s*([A-Za-z][\w\s,、]*)|([A-Za-z][\w\s,、]*?)\s*(?:為|是|都是|皆為)?\s*(?:0-1\s*變數|二元變數|binary|∈\s*\{\s*0\s*,\s*1\s*\}))$/i;
+  var ALG_FREE_RE = /^([A-Za-z][\w\s,、]*?)\s*(?:為|是)?\s*(?:free|unrestricted(?:\s*in\s*sign)?|urs|無限制|不限正負|可為負(?:值|數)?|正負不拘)$/i;
+
+  function nameList(text) {
+    return String(text || '')
+      .split(/[\s,、]+/)
+      .filter(function (name) {
+        return /^[A-Za-z][A-Za-z0-9_]*$/.test(name);
+      });
+  }
+
+  function looksLikeAlgebraic(text) {
+    var lines = String(text || '').split(/\n|;|；/);
+    var hasObjective = false;
+    var hasConstraint = false;
+    lines.forEach(function (raw) {
+      var line = algebraicNormalize(raw);
+      var sense = ALG_SENSE_RE.exec(line);
+      if (sense && /\d*\s*\*?\s*[A-Za-z]/.test(sense[2]) && /[A-Za-z]/.test(sense[2].replace(/^\s*(?:s\.?t\.?|subject\s+to)\b.*/i, ''))) {
+        hasObjective = true;
+      }
+      if (/[A-Za-z]\w*\s*(?:<=|>=|=<|=>|≤|≥|≦|≧|<|>|=)\s*-?\d/.test(line) || /\d\s*\*?\s*[A-Za-z]\w*\s*[+\-]/.test(line)) {
+        hasConstraint = true;
+      }
+    });
+    return hasObjective && hasConstraint;
+  }
+
+  function parseAlgebraic(rawText) {
+    var Frac = LPC.Frac;
+    var warnings = [];
+    var findings = [];
+    var sense = null;
+    var objective = null;
+    var rows = [];
+    var integerNames = [];
+    var binaryNames = [];
+    var freeNames = [];
+    var nonNegNames = [];
+
+    /* 「max 3x+5y s.t. x+y<=4, 2x+3y<=12」寫在同一行時，先依 s.t. 與分號切開 */
+    var lines = [];
+    String(rawText || '')
+      .split(/\n|;|；/)
+      .forEach(function (raw) {
+        var line = algebraicNormalize(raw);
+        var parts = line.split(/\s+(?=(?:s\.?\s*t\.?|subject\s+to)(?:\s|:|$))/i);
+        parts.forEach(function (part) {
+          var piece = part.trim();
+          if (!piece) {
+            return;
+          }
+          /* 用逗號串起來的多條限制式：每段都有關係符號才切開（「x1, x2 >= 0」不切） */
+          var commaParts = piece.replace(ALG_PREFIX_RE, '').split(',');
+          var opCount = (piece.match(ALG_OP_RE) || []).length;
+          if (commaParts.length > 1 && opCount > 1 && commaParts.every(function (chunk) {
+            return /(<=|>=|=<|=>|≤|≥|≦|≧|<|>|=)/.test(chunk);
+          })) {
+            commaParts.forEach(function (chunk) {
+              lines.push(chunk.trim());
+            });
+          } else {
+            lines.push(piece);
+          }
+        });
+      });
+
+    lines.forEach(function (original) {
+      if (!original || /^(?:#|\/\/)/.test(original)) {
+        return;
+      }
+      var line = original.replace(ALG_PREFIX_RE, '').trim();
+      if (!line) {
+        return;
+      }
+      var senseMatch = ALG_SENSE_RE.exec(line);
+      if (senseMatch && !sense) {
+        var expression = parseLinearExpression(senseMatch[2]);
+        if (expression && expression.order.length) {
+          sense = /max|大/i.test(senseMatch[1]) ? 'max' : 'min';
+          objective = expression;
+          if (!expression.constant.isZero()) {
+            warnings.push('目標函數裡的常數 ' + expression.constant.toString() + ' 不影響最佳解，已略過（Z* 不含這個常數）。');
+          }
+          return;
+        }
+      }
+      var match;
+      if ((match = ALG_BINARY_RE.exec(line))) {
+        binaryNames = binaryNames.concat(nameList(match[1] || match[2]));
+        return;
+      }
+      if ((match = ALG_INTEGER_RE.exec(line))) {
+        integerNames = integerNames.concat(nameList(match[1] || match[2]));
+        return;
+      }
+      if ((match = ALG_FREE_RE.exec(line))) {
+        freeNames = freeNames.concat(nameList(match[1]));
+        return;
+      }
+      /* 非負限制：「x1, x2 >= 0」「x, y ≥ 0」 */
+      var compact = line.replace(/\s+/g, '');
+      var nonNeg = /^([A-Za-z][A-Za-z0-9_]*(?:[,、][A-Za-z][A-Za-z0-9_]*)*)(?:>=|=>|≥|≧)0$/.exec(compact);
+      if (nonNeg && nonNeg[1].indexOf(',') + nonNeg[1].indexOf('、') > -2) {
+        nonNegNames = nonNegNames.concat(nameList(nonNeg[1]));
+        return;
+      }
+      /* 標籤：「人力: 2x + 3y <= 120」「(1) x + y <= 4」 */
+      var label = '';
+      var labelMatch = /^([^:<>=≤≥≦≧]{1,24}?)\s*:\s*(.+)$/.exec(line);
+      if (labelMatch && /(<=|>=|=<|=>|≤|≥|≦|≧|<|>|=)/.test(labelMatch[2])) {
+        label = labelMatch[1].trim();
+        line = labelMatch[2];
+      }
+      var numbered = /^[(]?\s*(\d{1,3})\s*[).、]\s*(.+)$/.exec(line);
+      if (numbered && /(<=|>=|=<|=>|≤|≥|≦|≧|<|>|=)/.test(numbered[2]) && !/^\d/.test(numbered[2].trim())) {
+        line = numbered[2];
+      }
+      var pieces = line.split(/(<=|>=|=<|=>|≤|≥|≦|≧|<|>|=)/);
+      if (pieces.length < 3) {
+        warnings.push('看不懂這一行，已略過：「' + original + '」');
+        return;
+      }
+      var expressions = [];
+      var ops = [];
+      for (var index = 0; index < pieces.length; index += 1) {
+        if (index % 2 === 0) {
+          var parsed = parseLinearExpression(pieces[index]);
+          if (!parsed) {
+            warnings.push('看不懂這一行的算式，已略過：「' + original + '」');
+            return;
+          }
+          expressions.push(parsed);
+        } else {
+          if (pieces[index] === '<' || pieces[index] === '>') {
+            warnings.push('「' + original + '」用了嚴格不等號，線性規劃一律視為 ≤／≥。');
+          }
+          ops.push(algebraicOp(pieces[index]));
+        }
+      }
+      if (ops.length > 2 || (ops.length === 2 && (ops[0] === '=' || ops[0] !== ops[1]))) {
+        warnings.push('看不懂這一行的不等式，已略過：「' + original + '」');
+        return;
+      }
+      /* 「10 <= x + y <= 20」拆成兩條 */
+      for (var k = 0; k < ops.length; k += 1) {
+        var left = expressions[k];
+        var right = expressions[k + 1];
+        var op = ops[k];
+        /* 「3 >= x」「2 <= x」：變數只在右邊時左右對調，寫成 x <= 3、x >= 2 比較直觀 */
+        if (!left.order.length && right.order.length) {
+          var swap = left;
+          left = right;
+          right = swap;
+          op = op === '<=' ? '>=' : op === '>=' ? '<=' : '=';
+        }
+        var coef = {};
+        var order = [];
+        left.order.forEach(function (name) {
+          coef[name] = left.coef[name];
+          order.push(name);
+        });
+        right.order.forEach(function (name) {
+          if (!coef[name]) {
+            coef[name] = Frac.zero();
+            order.push(name);
+          }
+          coef[name] = coef[name].sub(right.coef[name]);
+        });
+        if (!order.length) {
+          warnings.push('「' + original + '」沒有任何變數，已略過。');
+          return;
+        }
+        var single = order.length === 1 && left.order.length + right.order.length === 1;
+        var rowLabel = label;
+        rows.push({ coef: coef, order: order, op: op, b: right.constant.sub(left.constant), label: rowLabel, single: single, text: original });
+      }
+    });
+
+    if (!sense || !objective) {
+      return { ok: false, mode: 'algebraic', model: null, findings: [], warnings: ['找不到目標函數，請在第一行寫「max z = 3x1 + 5x2」或「min 2x + 3y」。'], confidence: 0 };
+    }
+
+    /* 變數順序：先依目標函數，再依限制式中第一次出現的順序 */
+    var varNames = objective.order.slice();
+    function addName(name) {
+      if (varNames.indexOf(name) < 0) {
+        varNames.push(name);
+      }
+    }
+    rows.forEach(function (row) {
+      row.order.forEach(addName);
+    });
+    integerNames.concat(binaryNames, freeNames, nonNegNames).forEach(function (name) {
+      if (varNames.indexOf(name) < 0) {
+        warnings.push('變數「' + name + '」沒有出現在目標函數或限制式中，已忽略。');
+      }
+    });
+    var notInObjective = varNames.filter(function (name) {
+      return objective.order.indexOf(name) < 0;
+    });
+    if (notInObjective.length) {
+      warnings.push('變數 ' + notInObjective.join('、') + ' 沒有出現在目標函數，目標係數視為 0。');
+    }
+
+    var allFree = freeNames.length > 0;
+    var constraints = rows.map(function (row, index) {
+      return {
+        a: varNames.map(function (name) {
+          return row.coef[name] ? row.coef[name].toString() : '0';
+        }),
+        op: row.op,
+        b: row.b.toString(),
+        label: row.label || (row.single ? row.order[0] + (row.op === '<=' ? ' 上限' : row.op === '>=' ? ' 下限' : ' 固定') : '限制式 ' + (index + 1))
+      };
+    });
+    if (allFree) {
+      /* 模型的非負設定是全體一致的：有變數不受限時，其他變數的 ≥ 0 改寫成限制式 */
+      varNames.forEach(function (name, index) {
+        if (freeNames.indexOf(name) >= 0) {
+          return;
+        }
+        var row = varNames.map(function (other, position) {
+          return position === index ? '1' : '0';
+        });
+        constraints.push({ a: row, op: '>=', b: '0', label: name + ' ≥ 0' });
+      });
+    }
+
+    var integer = varNames.map(function (name) {
+      return integerNames.indexOf(name) >= 0 && binaryNames.indexOf(name) < 0;
+    });
+    var binary = varNames.map(function (name) {
+      return binaryNames.indexOf(name) >= 0;
+    });
+
+    findings.push({ label: '問題類型', value: sense === 'max' ? '最大化' : '最小化' });
+    findings.push({ label: '決策變數', value: varNames.join('、') + '（' + varNames.length + ' 個）' });
+    findings.push({ label: '目標函數', value: formatTerms(varNames.map(function (name) {
+      return objective.coef[name] ? objective.coef[name].toString() : '0';
+    }), varNames) });
+    constraints.forEach(function (constraint, position) {
+      findings.push({ label: '限制 ' + (position + 1) + '・' + constraint.label, value: formatTerms(constraint.a, varNames) + ' ' + OP_SYMBOL[constraint.op] + ' ' + constraint.b });
+    });
+    if (freeNames.length) {
+      findings.push({ label: '不受非負限制', value: freeNames.join('、') });
+    }
+    if (integer.some(Boolean) || binary.some(Boolean)) {
+      findings.push({ label: '變數型態', value: [
+        integer.some(Boolean) ? '整數：' + varNames.filter(function (name, position) { return integer[position]; }).join('、') : '',
+        binary.some(Boolean) ? '0-1：' + varNames.filter(function (name, position) { return binary[position]; }).join('、') : ''
+      ].filter(Boolean).join('；') });
+    }
+    if (!constraints.length) {
+      warnings.push('沒有讀到任何限制式。');
+    }
+
+    var built = model.create({
+      sense: sense,
+      varNames: varNames,
+      c: varNames.map(function (name) {
+        return objective.coef[name] ? objective.coef[name].toString() : '0';
+      }),
+      nonNeg: !allFree,
+      constraints: constraints,
+      integer: integer,
+      binary: binary,
+      meta: {
+        objectiveLabel: 'Z',
+        resourceLabels: constraints.map(function (constraint) {
+          return constraint.label;
+        })
+      }
+    });
+    return {
+      ok: constraints.length > 0,
+      mode: 'algebraic',
+      model: built,
+      findings: findings,
+      warnings: warnings,
+      confidence: constraints.length > 0 ? Math.max(0.6, 1 - 0.1 * warnings.length) : 0
+    };
+  }
+
   function parse(rawText) {
     var text = String(rawText || '');
     var shorthandWarnings = [];
@@ -1980,6 +2362,12 @@
       var network = parseNetwork(text);
       if (network.ok || network.network) {
         return network;
+      }
+    }
+    if (looksLikeAlgebraic(text)) {
+      var algebraic = parseAlgebraic(text);
+      if (algebraic.ok) {
+        return algebraic;
       }
     }
     if (looksLikeShorthand(text)) {
@@ -2033,6 +2421,7 @@
     parseNetwork: parseNetwork,
     parseNatural: parseNatural,
     parseShorthand: parseShorthand,
+    parseAlgebraic: parseAlgebraic,
     SAMPLE_TEXTS: SAMPLE_TEXTS
   };
 })(typeof window !== 'undefined' ? window : globalThis);

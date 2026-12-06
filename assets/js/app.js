@@ -161,7 +161,14 @@
         return null;
       }
       var parsed = JSON.parse(raw);
-      return modelLib.create(parsed);
+      var restored = modelLib.fromJSON(parsed);
+      /* 範本（運輸、指派）的表格資訊只存在本機，不會來自分享連結，照原樣帶回 */
+      var meta = parsed && parsed.meta;
+      if (restored && meta && (meta.kind === 'transport' || meta.kind === 'assignment') && meta.grid && Array.isArray(meta.grid.rowNames) && Array.isArray(meta.grid.colNames)) {
+        restored.meta.kind = meta.kind;
+        restored.meta.grid = meta.grid;
+      }
+      return restored;
     } catch (error) {
       return null;
     }
@@ -368,10 +375,15 @@
     var result;
     try {
       result = needsInteger
-        ? solver.solveInteger(input, { record: false, nodeLimit: 5000 })
+        ? solver.solveInteger(input, { record: false, nodeLimit: 5000, timeLimitMs: 8000 })
         : solver.solveLP(input, { record: record });
     } catch (error) {
       result = { ok: false, status: 'iteration-limit', message: error.message };
+    }
+    /* 分支定界停在上限但已有整數解：照常顯示，並標示「尚未證明最佳」 */
+    if (result && result.status === 'limit' && result.x) {
+      result.status = 'optimal';
+      result.unproven = true;
     }
     state.lastSolveMs = Math.round(performance.now() - started);
     state.result = result;
@@ -417,7 +429,9 @@
     if (!state.result) {
       return;
     }
-    if (state.result.status === 'optimal') {
+    if (state.result.status === 'optimal' && state.result.unproven) {
+      setStatus('找到整數解（達到搜尋上限，未證明最佳）', 'is-warn');
+    } else if (state.result.status === 'optimal') {
       var parts = ['已求得最佳解'];
       if (state.result.integer) {
         parts.push('分支定界 ' + (state.result.nodes || 0) + ' 節點');
@@ -1183,6 +1197,26 @@
     });
   }
 
+  /**
+   * CSV 文字欄位：加引號、跳脫引號，並在 = + - @ 開頭時前置 ' 避免 Excel 當成公式執行（CSV injection）。
+   */
+  function csvText(value) {
+    var text = String(value === undefined || value === null ? '' : value);
+    if (/^[=+\-@\t\r]/.test(text)) {
+      text = "'" + text;
+    }
+    return '"' + text.replace(/"/g, '""') + '"';
+  }
+
+  /** CSV 數字欄位：一般減號、小數（Excel 會把 1/3 當成日期、把 −3 當成文字） */
+  function csvNumber(value) {
+    try {
+      return LPC.Frac.coerce(value).toDecimal(10);
+    } catch (error) {
+      return csvText(value);
+    }
+  }
+
   function buildCsv() {
     if (!state.result || state.result.status !== 'optimal') {
       return '變數,最佳值\n';
@@ -1191,28 +1225,63 @@
     state.result.varInfo.forEach(function (variable) {
       lines.push(
         [
-          state.model.varNames[variable.index],
-          modelLib.fmt(variable.value),
-          modelLib.fmt(variable.reducedCost)
+          csvText(modelLib.variableLabel(state.model, variable.index)),
+          csvNumber(variable.value),
+          csvNumber(variable.reducedCost)
         ].join(',')
       );
     });
     lines.push('');
+    lines.push([csvText('目標值 Z*'), csvNumber(state.result.z)].join(','));
+    lines.push('');
     lines.push('限制式,左側值,右側值,鬆弛或盈餘,是否緊束,影子價格');
     state.model.constraints.forEach(function (constraint, index) {
       var analysis = state.result.constraints[index];
+      if (!analysis) {
+        return;
+      }
       lines.push(
         [
-          '"' + modelLib.constraintText(state.model, constraint).replace(/"/g, "'") + '"',
-          modelLib.fmt(analysis.lhs),
-          modelLib.fmt(analysis.rhs),
-          modelLib.fmt(analysis.slack),
+          csvText(modelLib.constraintText(state.model, constraint)),
+          csvNumber(analysis.lhs),
+          csvNumber(analysis.rhs),
+          csvNumber(analysis.slack),
           analysis.binding ? '是' : '否',
-          modelLib.fmt(analysis.shadow)
+          csvNumber(analysis.shadow)
         ].join(',')
       );
     });
-    return lines.join('\n');
+    return lines.join('\r\n');
+  }
+
+  /** 匯入先前「下載 JSON」的模型檔 */
+  function importJsonFile(file) {
+    if (!file) {
+      return;
+    }
+    if (file.size > 512 * 1024) {
+      toast('檔案太大（上限 512 KB），不像是本計算器匯出的模型。', 'error');
+      return;
+    }
+    var reader = new FileReader();
+    reader.onload = function () {
+      var imported = null;
+      try {
+        imported = modelLib.fromJSON(JSON.parse(String(reader.result)));
+      } catch (error) {
+        imported = null;
+      }
+      if (!imported) {
+        toast('無法讀取：這不是本計算器匯出的線性規劃模型 JSON。', 'error');
+        return;
+      }
+      closeDialog();
+      loadModel(imported, '匯入的 JSON：' + file.name.slice(0, 40));
+    };
+    reader.onerror = function () {
+      toast('讀取檔案失敗', 'error');
+    };
+    reader.readAsText(file);
   }
 
   function openExportDialog() {
@@ -1223,11 +1292,24 @@
         '<p>產生一頁式求解報告，內容包含數學模型、最佳解、限制式分析、敏感度與圖形。' +
         '在列印對話框中選擇「另存為 PDF」即可。</p>' +
         '<h3>下載資料</h3>' +
-        '<p>JSON 檔可完整還原模型（可再匯入）；CSV 適合貼到 Excel 或報告中。</p>' +
+        '<p>JSON 檔可完整還原模型，按「匯入 JSON」即可載回；CSV 適合貼到 Excel 或報告中。</p>' +
         '<h3>複製</h3>' +
         '<p>可直接複製純文字的數學模型，貼到 Word 或報告裡。</p>',
       foot: [
         { label: '關閉', className: 'btn btn-quiet', onClick: closeDialog },
+        {
+          label: '匯入 JSON',
+          className: 'btn btn-outline',
+          onClick: function () {
+            var picker = document.createElement('input');
+            picker.type = 'file';
+            picker.accept = '.json,application/json';
+            picker.addEventListener('change', function () {
+              importJsonFile(picker.files && picker.files[0]);
+            });
+            picker.click();
+          }
+        },
         {
           label: '複製模型文字',
           className: 'btn btn-outline',
@@ -1633,7 +1715,14 @@
       chip.addEventListener('click', function () {
         var key = chip.getAttribute('data-sample');
         var input = qs('#nl-input');
-        if (key === 'shorthand') {
+        if (key === 'algebraic') {
+          input.value =
+            'max z = 30x1 + 50x2\n' +
+            's.t.\n' +
+            '人力: 2x1 + 3x2 <= 120\n' +
+            '原料: x1 + 2x2 <= 80\n' +
+            'x1, x2 >= 0';
+        } else if (key === 'shorthand') {
           input.value =
             'max\n' +
             '利潤 30 50\n' +
@@ -2035,7 +2124,7 @@
         (same ? '✓ 兩種解析得到完全相同的模型' : !rules.model || !aiResult.model ? '其中一種解析沒有產生模型' : '兩種解析的模型不同，請切換比較後再套用') +
         '</span></div>'
       );
-    } else if (rules && !aiResult && !state.nlAiBusy && rules.mode !== 'shorthand' && (rules.confidence || 0) < 0.8) {
+    } else if (rules && !aiResult && !state.nlAiBusy && rules.mode !== 'shorthand' && rules.mode !== 'algebraic' && (rules.confidence || 0) < 0.8) {
       parts.push(
         '<div class="callout ai-hint"><div class="callout-title">規則引擎沒什麼把握</div>' +
         '這類題目可以試試「AI 解析」，由 AI 讀懂題目後再交給本機求解器計算（Google Gemini 有免費額度）。' +
@@ -2139,6 +2228,8 @@
             ? '網路題型：每行一條弧線，例如「1→2 21」「(1,2) 21」「Ohio→Indiana 16」；雙向寫「1↔2 6/0」（正向／反向）。轉運問題再加「供應：…」「需求：…」兩行。'
             : result.mode === 'ai'
             ? 'AI 解析：AI 只負責把題目轉成模型，數值仍由本機的精確求解器計算。AI 可能誤解題意，套用前請核對上面的限制式。'
+            : result.mode === 'algebraic'
+            ? '數學式格式：第一行寫「max z = 3x1 + 5x2」或「min 2x + 3y」，其餘每行一條限制式（可加「名稱:」），也可寫「x1, x2 >= 0」「x1, x2 integer」「x free」。'
             : result.mode === 'shorthand'
             ? '速記格式：第一行為 max／min，第二行為「目標名稱 + 各變數係數」，其餘每行為「名稱 + 係數 + 關係符號 + 右端值」。'
             : '自然語言解析為規則式推論，僅抽取常見句型；若數值有誤，套用後可直接在左側表單修改。') +

@@ -29,6 +29,14 @@
     return a === ZERO_BIG ? ONE_BIG : a;
   }
 
+  var MAX_EXPONENT = 300;
+  var MAX_DIGITS = 300;
+
+  /** BigInt 的位元數（正數） */
+  function bitLength(value) {
+    return value === ZERO_BIG ? 0 : value.toString(2).length;
+  }
+
   function pow10(exponent) {
     return BigInt(10) ** BigInt(exponent);
   }
@@ -100,6 +108,9 @@
       throw new Error('缺少數值');
     }
     var fractionMatch = /^([+-]?\d+)\/([+-]?\d+)$/.exec(text);
+    if (fractionMatch && fractionMatch[0].length > 2 * MAX_DIGITS) {
+      throw new Error('數值「' + input + '」位數太多');
+    }
     if (fractionMatch) {
       return new Frac(BigInt(fractionMatch[1]), BigInt(fractionMatch[2]));
     }
@@ -111,6 +122,10 @@
     var integerPart = decimalMatch[2] || '0';
     var fractionPart = decimalMatch[3] || '';
     var exponent = decimalMatch[4] ? parseInt(decimalMatch[4], 10) : 0;
+    /* 「1e999999999」這種輸入會讓 BigInt 算上十幾秒、整個頁面卡住，先擋下 */
+    if (Math.abs(exponent) > MAX_EXPONENT || integerPart.length + fractionPart.length > MAX_DIGITS) {
+      throw new Error('數值「' + input + '」太大或位數太多（科學記號指數限 ±' + MAX_EXPONENT + '）');
+    }
     var numerator = BigInt(integerPart + fractionPart);
     var denominator = pow10(fractionPart.length);
     if (exponent > 0) {
@@ -263,7 +278,19 @@
   /* --------------------------------------------------------------------- */
 
   Frac.prototype.toNumber = function () {
-    return Number(this.n) / Number(this.d);
+    /* 分子分母都超過 Number 範圍時直接相除會得到 Infinity/Infinity = NaN，先一起縮小 */
+    var n = this.n;
+    var d = this.d;
+    var size = Math.max(bitLength(absBig(n)), bitLength(d));
+    if (size > 1000) {
+      var shift = BigInt(size - 1000);
+      n = n < ZERO_BIG ? -(absBig(n) >> shift) : n >> shift;
+      d = d >> shift;
+      if (d === ZERO_BIG) {
+        return n === ZERO_BIG ? 0 : n < ZERO_BIG ? -Infinity : Infinity;
+      }
+    }
+    return Number(n) / Number(d);
   };
 
   Frac.prototype.valueOf = function () {
@@ -335,10 +362,6 @@
 
   Frac.prototype.toApprox = function (digits) {
     return this.toDecimal(digits === undefined ? 4 : digits);
-  };
-
-  Frac.zero = function () {
-    return new Frac();
   };
 
   LPC.Frac = Frac;

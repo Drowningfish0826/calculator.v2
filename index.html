@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src https://generativelanguage.googleapis.com https://api.anthropic.com; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>線性規劃計算器 · 管理數學作業</title>
 <meta name="description" content="可直接在瀏覽器使用的線性規劃計算器：建立模型、精確求解、影子價格與敏感度分析、可行區域圖形、單純形法逐步教學，並支援多目標的目標規劃（Goal Programming）與網路模型（轉運、最短路徑、最大流量）。">
 <link rel="stylesheet" href="assets/css/app.css">
@@ -207,6 +208,7 @@
             <span class="field-label">範例文字</span>
             <button type="button" class="chip" data-sample="production">生產組合</button>
             <button type="button" class="chip" data-sample="diet">飼料配方</button>
+            <button type="button" class="chip" data-sample="algebraic">數學式</button>
             <button type="button" class="chip" data-sample="shorthand">速記格式</button>
             <button type="button" class="chip" data-sample="shortest">最短路徑</button>
             <button type="button" class="chip" data-sample="maxflow">最大流量</button>
