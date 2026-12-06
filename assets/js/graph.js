@@ -283,7 +283,9 @@
     var result = options.result;
     var isoLevel = options.isoLevel;
     var showIntegers = options.showIntegers !== false;
-    var window = computeWindow(model, result);
+    /* 互動試算時傳入固定視窗，拖曳過程中座標軸才不會跳動 */
+    var window = options.window || computeWindow(model, result);
+    var draggable = Boolean(options.draggable);
 
     var plot = {
       left: VIEW.margin.left,
@@ -396,6 +398,14 @@
           scale.y(segment[1].y) +
           '"/>'
       );
+      if (draggable) {
+        /* 透明的粗線，讓滑鼠或手指比較容易抓到 */
+        parts.push(
+          '<line class="constraint-hit" data-con="' + index + '" x1="' + scale.x(segment[0].x) + '" y1="' + scale.y(segment[0].y) +
+            '" x2="' + scale.x(segment[1].x) + '" y2="' + scale.y(segment[1].y) + '"><title>拖曳以平移（' +
+            escapeHTML(constraint.label || '限制式 ' + (index + 1)) + '）</title></line>'
+        );
+      }
       var anchor = {
         x: segment[0].x + (segment[1].x - segment[0].x) * 0.82,
         y: segment[0].y + (segment[1].y - segment[0].y) * 0.82
@@ -496,11 +506,13 @@
     return {
       svg: parts.join(''),
       window: window,
+      plot: plot,
       maxIso: result && result.status === 'optimal' ? toNumber(result.z) : null
     };
   }
 
   LPC.graph = {
+    VIEW: VIEW,
     render: render,
     computeWindow: computeWindow
   };
