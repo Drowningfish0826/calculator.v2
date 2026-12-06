@@ -46,6 +46,10 @@
     if (!stack) {
       return;
     }
+    /* 一次只顯示一則通知：新的取代舊的，避免角落疊成一排 */
+    while (stack.firstChild) {
+      stack.removeChild(stack.firstChild);
+    }
     var node = document.createElement('div');
     node.className = 'toast' + (kind === 'error' ? ' is-error' : '');
     node.textContent = message;
@@ -1018,12 +1022,37 @@
   /* 例題、範本、文字建模                                                  */
   /* --------------------------------------------------------------------- */
 
+  /** 「說明」開關：預設精簡畫面，只有打開時才顯示各區塊的提示與說明文字 */
+  function setTips(on) {
+    document.body.classList.toggle('show-tips', on);
+    var button = qs('#btn-tips');
+    if (button) {
+      button.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    try {
+      localStorage.setItem('lpc.tips', on ? '1' : '0');
+    } catch (error) {
+      /* 忽略 */
+    }
+  }
+
   function bindTopbarDialogs() {
     qs('#btn-examples').addEventListener('click', openExamplesDialog);
     qs('#btn-share').addEventListener('click', openShareDialog);
     qs('#btn-export').addEventListener('click', openExportDialog);
     qs('#btn-help').addEventListener('click', openHelpDialog);
     qs('#btn-theme').addEventListener('click', toggleTheme);
+    qs('#btn-tips').addEventListener('click', function () {
+      setTips(!document.body.classList.contains('show-tips'));
+      toast(document.body.classList.contains('show-tips') ? '已顯示說明文字' : '已隱藏說明文字（精簡畫面）');
+    });
+    var tipsOn = false;
+    try {
+      tipsOn = localStorage.getItem('lpc.tips') === '1';
+    } catch (error) {
+      tipsOn = false;
+    }
+    setTips(tipsOn);
     qs('#mobile-bar-jump').addEventListener('click', function () {
       var target = qs('.pane-result');
       if (target) {
