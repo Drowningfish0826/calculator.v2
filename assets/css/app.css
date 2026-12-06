@@ -3465,3 +3465,449 @@ body:not(.show-tips) .tip {
   margin: 0;
   font-size: 13px;
 }
+
+/* ═══════════════════════════════════════════════════════════════════════
+ * 最佳解頁的互動圖解（拖曳限制式試算）
+ * ═══════════════════════════════════════════════════════════════════════ */
+.play {
+  margin-bottom: 26px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  padding: 14px 16px 12px;
+}
+
+.play.is-trial {
+  border-color: var(--marker);
+}
+
+.play-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.play-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.play-hint {
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.play-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 230px;
+  gap: 16px;
+  align-items: start;
+}
+
+.play-frame {
+  min-width: 0;
+  touch-action: none;
+  user-select: none;
+}
+
+.play .graph-svg .feasible-region {
+  fill: color-mix(in srgb, var(--jade) 24%, transparent);
+  stroke: var(--jade);
+  stroke-opacity: 0.6;
+}
+
+.play .graph-svg .optimal-point {
+  r: 6.5px;
+}
+
+.graph-svg .constraint-hit {
+  stroke: transparent;
+  stroke-width: 16;
+  cursor: grab;
+  pointer-events: stroke;
+}
+
+.graph-svg .constraint-hit:hover {
+  stroke: color-mix(in srgb, var(--pruss) 16%, transparent);
+}
+
+.play.is-dragging,
+.play.is-dragging .constraint-hit {
+  cursor: grabbing;
+}
+
+.play-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.play-z {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.play-z-label {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.play-z-value {
+  font-family: var(--font-serif);
+  font-size: 26px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.2;
+}
+
+.play-z-value small {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+
+.play-z-value.is-bad {
+  color: var(--crimson);
+  font-size: 20px;
+}
+
+.play-delta {
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.play-delta.is-up {
+  color: var(--jade);
+}
+
+.play-delta.is-down {
+  color: var(--crimson);
+}
+
+.play-point {
+  font-size: 13px;
+  color: var(--ink-2);
+  line-height: 1.6;
+}
+
+.play-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--rule);
+  padding-top: 10px;
+}
+
+.play-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 8px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.play-row-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.play-row-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.play-step {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0;
+  font-size: 14px;
+}
+
+.play-row-value {
+  min-width: 44px;
+  text-align: center;
+  font-family: var(--font-mono);
+  color: var(--ink);
+}
+
+.play-row.is-changed .play-row-value {
+  color: var(--pruss);
+  font-weight: 600;
+}
+
+.play-row-was {
+  grid-column: 1 / -1;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.play-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.play-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.play-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.play-key {
+  display: inline-block;
+  width: 18px;
+  height: 0;
+  border-top: 2px solid var(--pruss);
+}
+
+.play-key.is-region {
+  height: 11px;
+  width: 14px;
+  border: 1px solid var(--jade);
+  background: color-mix(in srgb, var(--jade) 24%, transparent);
+}
+
+.play-key.is-binding {
+  border-top-color: var(--crimson);
+}
+
+.play-key.is-point {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--pruss-deep);
+  border-radius: 50%;
+  background: var(--marker);
+}
+
+@media (max-width: 1100px) {
+  .play-body {
+    grid-template-columns: 1fr;
+  }
+}
+
+.play .graph-svg text {
+  font-size: 13px;
+}
+
+/* ─────────────── 文字建模：繼續提問（多輪對話） ─────────────── */
+.nl-chat {
+  margin-top: 22px;
+  border-top: 1px solid var(--rule);
+  padding-top: 16px;
+  display: grid;
+  gap: 10px;
+}
+
+.nl-chat-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.nl-chat-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 16px;
+}
+
+.nl-chat-hint {
+  font-size: 12.5px;
+  color: var(--ink-3);
+  flex: 1;
+}
+
+.nl-chat-log {
+  display: grid;
+  gap: 10px;
+  max-height: 460px;
+  overflow-y: auto;
+}
+
+.nl-chat-log:empty {
+  display: none;
+}
+
+.chat-msg {
+  display: grid;
+  gap: 6px;
+  max-width: 92%;
+}
+
+.chat-msg.is-user {
+  justify-self: end;
+}
+
+.chat-msg.is-ai {
+  justify-self: start;
+}
+
+.chat-bubble {
+  padding: 9px 12px;
+  border-radius: var(--radius-lg);
+  font-size: 14px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--sunken);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+}
+
+.chat-msg.is-user .chat-bubble {
+  background: var(--pruss);
+  color: #fff;
+  border-color: var(--pruss);
+}
+
+.chat-bubble.is-error {
+  background: var(--crimson-soft);
+  border-color: var(--crimson);
+  color: var(--crimson);
+}
+
+.chat-bubble.is-typing {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-3);
+}
+
+.chat-proposal {
+  border: 1px solid var(--marker);
+  background: var(--marker-soft);
+  border-radius: var(--radius-lg);
+  padding: 10px 12px;
+  font-size: 13.5px;
+}
+
+.chat-proposal.is-applied {
+  border-color: var(--jade);
+  background: var(--jade-soft);
+}
+
+.chat-proposal.is-dismissed {
+  opacity: 0.6;
+}
+
+.chat-proposal.is-rejected {
+  border-color: var(--crimson);
+  background: var(--crimson-soft);
+}
+
+.chat-proposal-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.chat-proposal ul {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.7;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.chat-proposal-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.chat-proposal-state {
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.nl-chat-suggest {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.nl-chat-suggest[hidden] {
+  display: none;
+}
+
+.nl-chat-form {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.nl-chat-input {
+  flex: 1;
+  min-height: 44px;
+  resize: vertical;
+}
+
+.nl-chat-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.nl-chat[hidden] {
+  display: none;
+}
+
+/* 三個以上變數：選擇 X／Y 軸 */
+.play-axes {
+  display: flex;
+  align-items: center;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.play-axes[hidden] {
+  display: none;
+}
+
+.play-axis {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.play-axis .select {
+  min-width: 96px;
+  padding: 3px 8px;
+  font-size: 13px;
+}
+
+.play-fixed {
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+/* 點、文字不擋住下面可拖曳的線 */
+.play .optimal-point,
+.play .vertex-point,
+.play .integer-point,
+.play .graph-svg text {
+  pointer-events: none;
+}

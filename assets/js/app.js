@@ -116,6 +116,8 @@
     nlAiText: '',
     nlAiError: '',
     nlAiBusy: false,
+    /* 文字建模的多輪對話 */
+    nlChat: { messages: [], busy: false, nextId: 1 },
     lastSolveMs: 0
   };
 
@@ -583,7 +585,24 @@
     }
 
     if (state.activeView === 'solution') {
-      body.innerHTML = views.renderSolution(state.model, result);
+      var showPlay = LPC.graphPlay && LPC.graphPlay.canShow(state.model, result);
+      body.innerHTML = (showPlay ? LPC.graphPlay.html() : '') + views.renderSolution(state.model, result);
+      if (showPlay) {
+        LPC.graphPlay.bind(qs('#graph-play'), {
+          model: state.model,
+          result: result,
+          onApply: function (edited) {
+            edited.forEach(function (change) {
+              state.model.constraints[change.index].b = change.to;
+            });
+            renderInputs();
+            solveNow();
+            toast('已套用：' + edited.map(function (change) {
+              return change.label + ' ' + change.from + ' → ' + change.to;
+            }).join('、'));
+          }
+        });
+      }
     } else if (state.activeView === 'constraints') {
       body.innerHTML = views.renderConstraints(state.model, result);
     } else if (state.activeView === 'sensitivity') {
@@ -1669,6 +1688,7 @@
       toast('已清除金鑰');
     });
     renderAiStatus();
+    bindNlChat();
   }
 
   /** 讓使用者看得到結果：捲到結果頂端；窄螢幕（上下排列）時捲到結果區 */
@@ -1690,9 +1710,12 @@
   }
 
   function runRuleParse(text) {
-    /* 題目改過後，舊的 AI 結果就不再對應，捨棄避免誤套用 */
+    /* 題目改過後，舊的 AI 結果與對話就不再對應，捨棄避免誤套用 */
     if (state.nlResults.ai && state.nlAiText !== text) {
       state.nlResults.ai = null;
+    }
+    if (state.nlText && state.nlText !== text) {
+      state.nlChat.messages = [];
     }
     state.nlText = text;
     state.nlResults.rules = LPC.parser.parse(text);
@@ -1802,6 +1825,189 @@
       });
   }
 
+  /* ---------------- 文字建模：多輪對話 ---------------- */
+
+  function renderNlChat() {
+    var box = qs('#nl-chat');
+    if (!box) {
+      return;
+    }
+    var chat = state.nlChat;
+    var hasResult = Boolean(state.nlResults.rules || state.nlResults.ai);
+    box.hidden = !hasResult && !chat.messages.length;
+    qs('#nl-chat-clear').hidden = !chat.messages.length;
+    qs('#nl-chat-suggest').hidden = chat.messages.length > 0;
+    var send = qs('#nl-chat-send');
+    send.disabled = chat.busy;
+    send.textContent = chat.busy ? '回覆中…' : '送出';
+    var log = qs('#nl-chat-log');
+    log.innerHTML =
+      chat.messages
+        .map(function (message) {
+          if (message.role === 'user') {
+            return '<div class="chat-msg is-user"><div class="chat-bubble">' + escapeHTML(message.text) + '</div></div>';
+          }
+          if (message.role === 'error') {
+            return '<div class="chat-msg is-ai"><div class="chat-bubble is-error">' + escapeHTML(message.text) + '</div></div>';
+          }
+          var extra = '';
+          if (message.proposal) {
+            var items = message.changes.length ? message.changes : message.aiSummary;
+            extra =
+              '<div class="chat-proposal' + (message.status ? ' is-' + message.status : '') + '">' +
+              '<div class="chat-proposal-title">AI 建議的修改</div>' +
+              (items.length
+                ? '<ul>' + items.map(function (item) {
+                    return '<li>' + escapeHTML(item) + '</li>';
+                  }).join('') + '</ul>'
+                : '<p class="muted">修改後的模型和目前相同。</p>') +
+              (message.status === 'applied'
+                ? '<div class="chat-proposal-state">✓ 已套用，上方的解析結果已更新</div>'
+                : message.status === 'dismissed'
+                ? '<div class="chat-proposal-state">已略過</div>'
+                : '<div class="chat-proposal-actions">' +
+                  '<button type="button" class="btn btn-primary btn-small" data-chat-apply="' + message.id + '">套用</button>' +
+                  '<button type="button" class="btn btn-quiet btn-small" data-chat-dismiss="' + message.id + '">不套用</button></div>') +
+              '</div>';
+          } else if (message.rejected) {
+            extra =
+              '<div class="chat-proposal is-rejected"><div class="chat-proposal-title">AI 提出的修改沒有通過本機檢查，因此不提供套用</div><ul>' +
+              message.rejected.map(function (item) {
+                return '<li>' + escapeHTML(item) + '</li>';
+              }).join('') + '</ul></div>';
+          }
+          return '<div class="chat-msg is-ai"><div class="chat-bubble">' + escapeHTML(message.text) + '</div>' + extra + '</div>';
+        })
+        .join('') +
+      (chat.busy ? '<div class="chat-msg is-ai"><div class="chat-bubble is-typing"><span class="ai-spinner" aria-hidden="true"></span>AI 思考中…</div></div>' : '');
+    log.scrollTop = log.scrollHeight;
+  }
+
+  /** 給 AI 的對話紀錄：助理的回覆附上它提出的修改與使用者的決定，讓下一輪知道狀態 */
+  function chatHistory() {
+    return state.nlChat.messages
+      .filter(function (message) {
+        return message.role === 'user' || message.role === 'assistant';
+      })
+      .map(function (message) {
+        if (message.role === 'user') {
+          return { role: 'user', text: message.text };
+        }
+        var note = '';
+        if (message.proposal) {
+          var list = (message.changes.length ? message.changes : message.aiSummary).join('；');
+          note = '\n（我提出的修改：' + list + '；使用者' +
+            (message.status === 'applied' ? '已套用' : message.status === 'dismissed' ? '沒有套用' : '尚未決定') + '）';
+        }
+        return { role: 'assistant', text: message.text + note };
+      });
+  }
+
+  function sendChat(text) {
+    var message = String(text || '').trim();
+    var chat = state.nlChat;
+    if (!message || chat.busy) {
+      return;
+    }
+    if (!LPC.ai.isConfigured()) {
+      toggleAiSettings(true);
+      toast('請先在「AI 設定」貼上 API 金鑰', 'error');
+      return;
+    }
+    var history = chatHistory();
+    chat.messages.push({ id: chat.nextId++, role: 'user', text: message });
+    chat.busy = true;
+    qs('#nl-chat-input').value = '';
+    renderNlChat();
+    qs('#nl-chat-form').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    LPC.ai
+      .chat(message, history, { problem: state.nlText || qs('#nl-input').value, current: state.nlResult })
+      .then(function (reply) {
+        chat.messages.push({
+          id: chat.nextId++,
+          role: 'assistant',
+          text: reply.reply,
+          proposal: reply.proposal,
+          changes: reply.changes,
+          aiSummary: reply.aiSummary,
+          rejected: reply.rejected,
+          status: ''
+        });
+      })
+      .catch(function (error) {
+        chat.messages.push({ id: chat.nextId++, role: 'error', text: error && error.message ? error.message : 'AI 回覆失敗' });
+      })
+      .then(function () {
+        chat.busy = false;
+        renderNlChat();
+        var last = qs('#nl-chat-log').lastElementChild;
+        if (last && last.scrollIntoView) {
+          last.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+      });
+  }
+
+  function applyChatProposal(id) {
+    var message = state.nlChat.messages.filter(function (item) {
+      return item.id === id;
+    })[0];
+    if (!message || !message.proposal) {
+      return;
+    }
+    var proposal = message.proposal;
+    proposal.findings[0] = { label: '解析方式', value: 'AI 對話修改後的模型' };
+    proposal.confidence = Math.max(proposal.confidence || 0, 0.9);
+    state.nlResults.ai = proposal;
+    state.nlAiText = state.nlText;
+    state.nlShown = 'ai';
+    message.status = 'applied';
+    renderNlResult();
+    toast('已套用 AI 的修改，核對後按「套用到模型並求解」');
+  }
+
+  function bindNlChat() {
+    var form = qs('#nl-chat-form');
+    if (!form) {
+      return;
+    }
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      sendChat(qs('#nl-chat-input').value);
+    });
+    qs('#nl-chat-input').addEventListener('keydown', function (event) {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault();
+        sendChat(qs('#nl-chat-input').value);
+      }
+    });
+    qs('#nl-chat-clear').addEventListener('click', function () {
+      state.nlChat.messages = [];
+      renderNlChat();
+    });
+    qs('#nl-chat').addEventListener('click', function (event) {
+      var target = event.target;
+      var button;
+      if ((button = target.closest('[data-chat-suggest]'))) {
+        sendChat(button.getAttribute('data-chat-suggest'));
+        return;
+      }
+      if ((button = target.closest('[data-chat-apply]'))) {
+        applyChatProposal(Number(button.getAttribute('data-chat-apply')));
+        renderNlChat();
+        return;
+      }
+      if ((button = target.closest('[data-chat-dismiss]'))) {
+        var id = Number(button.getAttribute('data-chat-dismiss'));
+        state.nlChat.messages.forEach(function (item) {
+          if (item.id === id) {
+            item.status = 'dismissed';
+          }
+        });
+        renderNlChat();
+      }
+    });
+  }
+
   function confidenceText(result) {
     return Math.round(((result && result.confidence) || 0) * 100) + '%';
   }
@@ -1841,6 +2047,7 @@
   }
 
   function renderNlResult() {
+    renderNlChat();
     var section = qs('#nl-result-section');
     var shown = state.nlResults[state.nlShown] || state.nlResults.rules || state.nlResults.ai;
     state.nlResult = shown;

@@ -329,6 +329,24 @@
         <section class="nl-result-section" id="nl-result-section" hidden>
           <div id="nl-result"></div>
         </section>
+        <section class="nl-chat" id="nl-chat" hidden aria-label="繼續提問">
+          <div class="nl-chat-head">
+            <h3 class="nl-chat-title">繼續提問</h3>
+            <span class="nl-chat-hint">可以請 AI 修改模型、補充題目缺的資訊，或解釋結果與觀念</span>
+            <button type="button" class="btn btn-quiet btn-small" id="nl-chat-clear" hidden>清除對話</button>
+          </div>
+          <div class="nl-chat-log" id="nl-chat-log" aria-live="polite"></div>
+          <div class="nl-chat-suggest" id="nl-chat-suggest">
+            <button type="button" class="chip" data-chat-suggest="為什麼這是最佳解？請用白話解釋。">為什麼這是最佳解？</button>
+            <button type="button" class="chip" data-chat-suggest="各限制式的影子價格代表什麼意思？">影子價格代表什麼？</button>
+            <button type="button" class="chip" data-chat-suggest="題目還有缺少什麼資訊嗎？">題目有缺資訊嗎？</button>
+          </div>
+          <form class="nl-chat-form" id="nl-chat-form">
+            <textarea class="textarea nl-chat-input" id="nl-chat-input" rows="2" placeholder="例如：人力改成 150 小時／再加一條 A 至少生產 10 件／為什麼 A 是 0？" aria-label="輸入問題"></textarea>
+            <button type="submit" class="btn btn-primary" id="nl-chat-send">送出</button>
+          </form>
+          <p class="nl-chat-note">按 Enter 送出、Shift+Enter 換行。AI 要修改模型時會先列出變更，按「套用」才會生效。</p>
+        </section>
       </div>
     </div>
 
@@ -392,6 +410,7 @@
 <script src="assets/js/parser.js"></script>
 <script src="assets/js/ai.js"></script>
 <script src="assets/js/graph.js"></script>
+<script src="assets/js/graphplay.js"></script>
 <script src="assets/js/views.js"></script>
 <script src="assets/js/goalui.js"></script>
 <script src="assets/js/networkui.js"></script>

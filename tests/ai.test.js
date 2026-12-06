@@ -314,6 +314,90 @@ async function run() {
   check('沒題型、沒供需 → 推測最短路徑', shortestGuess.ok && shortestGuess.network.type === 'shortest' && Number(N.solve(shortestGuess.network).z) === 38, shortestGuess.warnings.join('|'));
   check('回傳格式要求 network.type 必填', JSON.stringify(AI.TOOL.input_schema.properties.network.required) === '["type","nodes","arcs"]');
 
+  /* 6e. 實測：單位填成「元」、轉運點數量填 0 */
+  const moneyUnit = await AI.parse('x', { settings: GEMINI, fetch: fakeFetch(200, geminiReply(drink({
+    type: 'transship', unit: '元', nodes: DRINK_NODES.map((n) => n.role === 'transship' ? Object.assign({}, n, { amount: 0 }) : n), arcs: DRINK_ARCS
+  }))) });
+  check('轉運問題不採用「元」當貨量單位', moneyUnit.ok && moneyUnit.network.unit === '', moneyUnit.network && moneyUnit.network.unit);
+  check('轉運點的數量清成空白', moneyUnit.network.nodes.filter((n) => n.role === 'transship').every((n) => n.amount === ''));
+  check('仍算出 2740', Number(N.solve(moneyUnit.network).z) === 2740);
+  const boxUnit = await AI.parse('x', { settings: GEMINI, fetch: fakeFetch(200, geminiReply(drink({ type: 'transship', unit: '箱', nodes: DRINK_NODES, arcs: DRINK_ARCS }))) });
+  check('「箱」這類貨量單位保留', boxUnit.network.unit === '箱');
+
+  /* 8. 多輪對話 */
+  const gChat = (args) => ({ candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'chat_reply', args } }] }, finishReason: 'STOP' }], usageMetadata: {} });
+  const cChat = (input) => reply(input, { content: [{ type: 'tool_use', id: 'toolu_9', name: 'chat_reply', input }] });
+  const prod = P.parse(P.SAMPLE_TEXTS.production);
+  const prodInput = AI.modelToInput(prod);
+  check('modelToInput：LP 轉回 submit_model 格式', prodInput.kind === 'lp' && prodInput.constraints[0].rhs === 120 && prodInput.variables[1].label === '產品 B', JSON.stringify(prodInput));
+  check('modelToInput：轉回去再解析得到相同模型', AI.sameModel(AI.toResult(Object.assign({}, prodInput, { assumptions: [], questions: [], confidence: 1 }), {}).model, prod.model));
+  const summary = AI.solutionSummary(prod);
+  check('solutionSummary：含最佳值、變數、影子價格', summary.includes('Z* = 2000') && summary.includes('產品 B = 40') && summary.includes('影子價格 = 50/3'), summary);
+  const shortest = P.parse(P.SAMPLE_TEXTS.shortest);
+  check('solutionSummary：網路模型列出路徑', AI.solutionSummary(shortest).includes('路徑：'), AI.solutionSummary(shortest));
+  check('solutionSummary：沒有模型', AI.solutionSummary(null).includes('尚未建立'));
+
+  const md = await AI.chat('x', [], { current: prod }, { settings: GEMINI, fetch: fakeFetch(200, gChat({ reply: '**重點**：\n* 人力 $x_1 \\le 120$\n* 原料\n\n\n\n結論', proposes_change: false })) });
+  check('對話回答：去掉 Markdown 但保留換行', md.reply === '重點：\n• 人力 x1 ≤ 120\n• 原料\n\n結論', JSON.stringify(md.reply));
+  const chatCalls = [];
+  const history = [{ role: 'user', text: '為什麼 A 是 0？' }, { role: 'assistant', text: '因為 B 比較划算。' }];
+  const answer = await AI.chat('影子價格是什麼？', history, { problem: P.SAMPLE_TEXTS.production, current: prod },
+    { settings: GEMINI, fetch: fakeFetch(200, gChat({ reply: '影子價格是 $\\frac{50}{3}$ 元。', proposes_change: false }), chatCalls) });
+  const gBody = JSON.parse(chatCalls[0].init.body);
+  check('Gemini 對話：三輪 user/model/user', gBody.contents.map((c) => c.role).join(',') === 'user,model,user', gBody.contents.map((c) => c.role).join(','));
+  check('Gemini 對話：最後一輪附上題目、模型、最佳解與問題', ['【原始題目】', '"rhs":120', 'Z* = 2000', '影子價格是什麼？'].every((t) => gBody.contents[2].parts[0].text.includes(t)));
+  check('Gemini 對話：強制呼叫 chat_reply', gBody.toolConfig.functionCallingConfig.allowedFunctionNames[0] === 'chat_reply' && gBody.tools[0].functionDeclarations[0].name === 'chat_reply');
+  check('Gemini 對話：系統提示是助教版', gBody.systemInstruction.parts[0].text.includes('助教'));
+  check('對話回答：去掉 LaTeX', answer.reply === '影子價格是 50/3 元。', answer.reply);
+  check('對話回答：沒有提案', answer.proposal === null && answer.changes.length === 0 && answer.rejected === null);
+
+  const claudeCalls = [];
+  const changed = Object.assign(JSON.parse(JSON.stringify(prodInput)), { assumptions: [], questions: [], confidence: 0.9 });
+  changed.constraints[0].rhs = 150;
+  changed.objective[0] = 35;
+  changed.constraints.push({ label: 'A 下限', coefficients: [1, 0], op: '>=', rhs: 10 });
+  changed.sense = 'max';
+  const proposal = await AI.chat('人力改 150', history, { problem: 'x', current: prod },
+    { settings: SETTINGS, fetch: fakeFetch(200, cChat({ reply: '好的。', proposes_change: true, change_summary: ['人力改 150'], model: changed }), claudeCalls) });
+  const cBody = JSON.parse(claudeCalls[0].init.body);
+  check('Claude 對話：三輪 user/assistant/user', cBody.messages.map((m) => m.role).join(',') === 'user,assistant,user', cBody.messages.map((m) => m.role).join(','));
+  check('Claude 對話：強制使用 chat_reply', cBody.tool_choice.name === 'chat_reply' && cBody.tools[0].name === 'chat_reply');
+  check('提案：通過驗證', proposal.proposal && proposal.proposal.ok);
+  check('提案：列出右端值變更', proposal.changes.includes('「人力」右端值：120 → 150'), JSON.stringify(proposal.changes));
+  check('提案：列出目標係數變更', proposal.changes.includes('目標係數 A：30 → 35'), JSON.stringify(proposal.changes));
+  check('提案：列出新增限制式', proposal.changes.some((c) => c.startsWith('新增限制式「A 下限」')), JSON.stringify(proposal.changes));
+  check('提案：AI 自己的摘要保留', proposal.aiSummary[0] === '人力改 150');
+
+  const badChat = await AI.chat('x', [], { current: prod }, { settings: GEMINI, fetch: fakeFetch(200, gChat({ reply: '改了', proposes_change: true, model: { kind: 'lp', sense: 'max', variables: [{ label: 'A' }], objective: [1, 2], constraints: [] } })) });
+  check('不合法提案：不提供套用並說明原因', badChat.proposal === null && badChat.rejected && badChat.rejected.length > 0, JSON.stringify(badChat.rejected));
+  const noModel = await AI.chat('x', [], { current: prod }, { settings: GEMINI, fetch: fakeFetch(200, gChat({ reply: '改了', proposes_change: true })) });
+  check('說要改卻沒附模型：標示被擋下', noModel.proposal === null && noModel.rejected[0].includes('沒有附上'));
+
+  const mergedCalls = [];
+  await AI.chat('再試一次', [{ role: 'assistant', text: '開頭的助理訊息' }, { role: 'user', text: '上一題（失敗了）' }], { current: prod }, { settings: GEMINI, fetch: fakeFetch(200, gChat({ reply: 'ok', proposes_change: false }), mergedCalls) });
+  const mBody = JSON.parse(mergedCalls[0].init.body);
+  check('對話：去掉開頭的助理訊息並合併連續的使用者訊息', mBody.contents.length === 1 && mBody.contents[0].role === 'user' && mBody.contents[0].parts[0].text.includes('上一題'), JSON.stringify(mBody.contents.map((c) => c.role)));
+
+  let chatError = '';
+  try {
+    await AI.chat('x', [], { current: prod }, { settings: GEMINI, fetch: fakeFetch(429, { error: { message: 'quota', status: 'RESOURCE_EXHAUSTED' } }) });
+  } catch (error) {
+    chatError = error.message;
+  }
+  check('對話：API 錯誤會丟出可讀的訊息', chatError.length > 0, chatError);
+
+  /* 網路模型的變更清單 */
+  const trans = P.parse(P.SAMPLE_TEXTS.transship);
+  const transInput = AI.modelToInput(trans);
+  check('modelToInput：網路模型', transInput.kind === 'network' && transInput.network.arcs.length === trans.network.arcs.length);
+  transInput.network.nodes[0].amount = 100;
+  transInput.network.arcs[0].value = 10;
+  const transChanged = AI.toResult(Object.assign(transInput, { assumptions: [], questions: [], confidence: 1 }), {});
+  const netChanges = AI.describeChanges(trans, transChanged);
+  check('網路變更：供應量與弧線成本', netChanges.length === 2 && netChanges[0].includes('供應量：72 → 100') && netChanges[1].includes('16 → 10'), JSON.stringify(netChanges));
+  check('沒有變更時清單為空', AI.describeChanges(prod, prod).length === 0);
+  check('LP 改成網路：說明模型種類改變', AI.describeChanges(prod, trans)[0].includes('模型種類'));
+
   /* 7. 設定 */
   AI.saveSettings({ provider: 'claude', key: '  sk-ant-abc1234567890xyz  ', model: 'claude-sonnet-5-5', remember: false });
   check('設定：去除空白並保存', AI.getSettings().key === 'sk-ant-abc1234567890xyz' && AI.getSettings().model === 'claude-sonnet-5-5');

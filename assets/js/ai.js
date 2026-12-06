@@ -205,7 +205,8 @@
     '網路模型（kind = "network"，填 network 欄位，variables／objective／constraints 留空陣列）：',
     '- network.type 一定要填：轉運問題 "transship"、最短路徑 "shortest"、最大流量 "maxflow"。',
     '- 每條弧線只寫一次起點與終點的節點名稱（例如「台中廠」「新竹倉」），名稱要與 nodes 完全一致。',
-    '- 轉運問題中，工廠或產地是 supply、倉庫或物流中心是 transship、客戶或市場是 demand；供過於求或供不應求都照實填數量。',
+    '- 轉運問題中，工廠或產地是 supply、倉庫或物流中心是 transship、客戶或市場是 demand；供過於求或供不應求都照實填數量，轉運點不要填 amount。',
+    '- network.unit 是貨物數量或距離的單位（例如「箱」「噸」「公里」），不是運費的「元」。',
     '- 轉運問題的 nodes 要標 role（supply／transship／demand）與 amount（供應量或需求量）。',
     '- 最短路徑與最大流量要填 source 與 sink（節點名稱）。',
     '- arcs 的 value 為成本、距離或容量；反方向也能走時把反向數值填在 reverse，只能單向時不要填 reverse。',
@@ -327,20 +328,30 @@
   }
 
   /** 依服務組出 { url, headers, body } */
-  function buildRequest(text, settingsInput) {
+  /**
+   * 依服務組出請求。spec 可指定 { system, tool, turns }：turns 為多輪對話
+   * [{ role: 'user'|'assistant', text }]；沒給時就是單次的「題目 → 模型」解析。
+   */
+  function buildRequest(text, settingsInput, specInput) {
     var settings = settingsInput || getSettings();
     var provider = providerOf(settings.provider);
     var model = settings.model || PROVIDERS[provider].models[0].id;
+    var spec = specInput || {};
+    var system = spec.system || SYSTEM_PROMPT;
+    var tool = spec.tool || TOOL;
+    var turns = spec.turns || [{ role: 'user', text: String(text) }];
     if (provider === 'gemini') {
       return {
         provider: provider,
         url: 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent',
         headers: { 'content-type': 'application/json', 'x-goog-api-key': settings.key },
         body: {
-          systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-          contents: [{ role: 'user', parts: [{ text: String(text) }] }],
-          tools: [{ functionDeclarations: [{ name: TOOL.name, description: TOOL.description, parameters: geminiSchema(TOOL.input_schema) }] }],
-          toolConfig: { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: [TOOL.name] } },
+          systemInstruction: { parts: [{ text: system }] },
+          contents: turns.map(function (turn) {
+            return { role: turn.role === 'assistant' ? 'model' : 'user', parts: [{ text: String(turn.text) }] };
+          }),
+          tools: [{ functionDeclarations: [{ name: tool.name, description: tool.description, parameters: geminiSchema(tool.input_schema) }] }],
+          toolConfig: { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: [tool.name] } },
           generationConfig: { temperature: 0, maxOutputTokens: 8192 }
         }
       };
@@ -357,10 +368,12 @@
       body: {
         model: model,
         max_tokens: 4096,
-        system: SYSTEM_PROMPT,
-        tools: [TOOL],
-        tool_choice: { type: 'tool', name: TOOL.name },
-        messages: [{ role: 'user', content: String(text) }]
+        system: system,
+        tools: [tool],
+        tool_choice: { type: 'tool', name: tool.name },
+        messages: turns.map(function (turn) {
+          return { role: turn.role === 'assistant' ? 'assistant' : 'user', content: String(turn.text) };
+        })
       }
     };
   }
@@ -415,7 +428,8 @@
   }
 
   /** 從回應中取出 submit_model 的參數 */
-  function extractCall(provider, data, settings) {
+  function extractCall(provider, data, settings, toolName) {
+    var wanted = toolName || TOOL.name;
     if (provider === 'gemini') {
       if (!data || !Array.isArray(data.candidates) || !data.candidates.length) {
         if (data && data.promptFeedback && data.promptFeedback.blockReason) {
@@ -426,7 +440,7 @@
       var candidate = data.candidates[0];
       var parts = (candidate.content && candidate.content.parts) || [];
       var call = parts.filter(function (part) {
-        return part && part.functionCall && part.functionCall.name === TOOL.name;
+        return part && part.functionCall && part.functionCall.name === wanted;
       })[0];
       if (!call) {
         if (candidate.finishReason === 'MAX_TOKENS') {
@@ -443,7 +457,7 @@
       throw new Error('題目太長，AI 的回答被截斷了。請把題目拆短一點再試。');
     }
     var block = data.content.filter(function (item) {
-      return item && item.type === 'tool_use' && item.name === TOOL.name;
+      return item && item.type === 'tool_use' && item.name === wanted;
     })[0];
     if (!block || !block.input) {
       throw new Error('AI 沒有回傳模型資料，請再試一次。');
@@ -466,7 +480,7 @@
     if (!settings.key) {
       return Promise.reject(new Error('尚未設定 API 金鑰，請先到「AI 設定」貼上金鑰。'));
     }
-    var request = buildRequest(text, settings);
+    var request = buildRequest(text, settings, opts.spec);
     var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var timeout = opts.timeout || TIMEOUT_MS;
     var timer = setTimeout(function () {
@@ -506,7 +520,7 @@
       )
       .then(function (data) {
         clearTimeout(timer);
-        var reply = extractCall(provider, data, settings);
+        var reply = extractCall(provider, data, settings, opts.spec && opts.spec.tool ? opts.spec.tool.name : null);
         reply.provider = provider;
         return reply;
       })
@@ -547,8 +561,34 @@
   var EMPTY_ANSWER_RE = /^(?:無|沒有|皆無|均無|暫無|無缺少的?資訊|沒有缺少的?資訊|資訊(?:已)?完整|題目資訊完整|無其他假設|沒有其他假設|none|n\/?a|null|nil|-+)[。.！!]?$/i;
 
   /** 拿掉 LaTeX 記號：$x_1$ → x1、\le → ≤ */
-  function plainText(text) {
+  function stripLatex(text) {
     return String(text)
+      .replace(/\$\$([^$]*)\$\$/g, '$1')
+      .replace(/\$([^$]*)\$/g, '$1')
+      .replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, '$1/$2')
+      .replace(/\\text\{([^{}]*)\}/g, '$1')
+      .replace(/\\cdot\b/g, '·')
+      .replace(/\\div\b/g, '÷')
+      .replace(/\\neq?\b/g, '≠')
+      .replace(/\\(?:le|leq)\b/g, '≤')
+      .replace(/\\(?:ge|geq)\b/g, '≥')
+      .replace(/\\times\b/g, '×')
+      .replace(/([A-Za-z])_\{?(\d+)\}?/g, '$1$2');
+  }
+
+  /** 對話回答：去掉 LaTeX 與 Markdown 記號，但保留換行 */
+  function chatText(text) {
+    return stripLatex(text)
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/^\s*[*-]\s+/gm, '• ')
+      .replace(/^#{1,6}\s+/gm, '')
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  function plainText(text) {
+    return stripLatex(text)
       .replace(/\$([^$]*)\$/g, '$1')
       .replace(/\\(?:le|leq)\b/g, '≤')
       .replace(/\\(?:ge|geq)\b/g, '≥')
@@ -804,6 +844,18 @@
     return merged;
   }
 
+  /**
+   * 網路模型的單位是「流量」的單位（箱、噸、公里）。AI 有時會把運費的「元」填進來，
+   * 轉運問題這樣會變成「總供應量 350 元」，所以金額單位一律不採用。
+   */
+  function networkUnit(value, type) {
+    var unit = String(value || '').trim();
+    if (type !== 'shortest' && /^(?:元|萬元|千元|美元|塊|NT\$?|\$)$/.test(unit)) {
+      return '';
+    }
+    return unit;
+  }
+
   function convertNetwork(input, errors, warnings, findings) {
     var NET = LPC.network;
     if (!NET) {
@@ -840,7 +892,7 @@
       return {
         name: String(item.name || '').trim(),
         role: normalizeRole(item.role),
-        amount: item.amount === undefined || item.amount === null ? '' : numberText(item.amount, '節點「' + (item.name || index + 1) + '」的數量', errors)
+        amount: normalizeRole(item.role) === 'transship' || item.amount === undefined || item.amount === null ? '' : numberText(item.amount, '節點「' + (item.name || index + 1) + '」的數量', errors)
       };
     });
     var arcs = (Array.isArray(raw.arcs) ? raw.arcs : []).map(function (arc) {
@@ -859,7 +911,7 @@
     var spec = NET.create({
       type: raw.type,
       title: String(input.title || ''),
-      unit: String(raw.unit || input.objective_unit || ''),
+      unit: networkUnit(raw.unit, type),
       nodes: nodes,
       arcs: arcs,
       source: String(raw.source || ''),
@@ -1020,6 +1072,417 @@
 
   loadSettings();
 
+  /* --------------------------------------------------------------------- */
+  /* 多輪對話：修改模型、補充資訊、問結果與觀念                            */
+  /* --------------------------------------------------------------------- */
+
+  var CHAT_SYSTEM = [
+    '你是管理科學／作業研究課程的助教，正在協助使用者處理一個線性規劃（或網路模型）題目。',
+    '每次使用者發問時，訊息開頭會附上【原始題目】、【目前模型】（JSON）與【目前最佳解】（由本機精確求解器算出），請以這些資料為準。',
+    '你只能呼叫 chat_reply 工具回答，所有文字使用繁體中文，不要使用 LaTeX 或 $ 符號，回答簡潔、像老師講解。',
+    '',
+    '依使用者的意圖處理：',
+    '1. 問結果或觀念（例如「為什麼 B 是 0？」「影子價格是什麼意思？」）：在 reply 解釋，proposes_change 填 false。',
+    '   需要數字時只能引用【目前最佳解】裡的數字，不要自己求解或猜測新的最佳值。',
+    '2. 要修改模型或補充題目缺的資訊（例如「人力改成 150」「再加一條 A 至少 10 件」「B 的利潤是 40 元」）：',
+    '   proposes_change 填 true，在 model 填入「修改後的完整模型」（格式與【目前模型】相同，不是只填差異），',
+    '   change_summary 用一句一點列出改了什麼，reply 簡短說明。沒有被要求改的部分必須保持原樣，包含名稱與順序。',
+    '   修改後的最佳解會由本機重新計算，你不需要預測。',
+    '3. 資訊不足、無法確定使用者要改什麼：在 reply 反問，proposes_change 填 false。',
+    '',
+    '模型格式規則：' ,
+    SYSTEM_PROMPT.split('\n').slice(2).join('\n')
+  ].join('\n');
+
+  var CHAT_TOOL = {
+    name: 'chat_reply',
+    description: '回覆使用者；若要修改模型，附上修改後的完整模型。',
+    input_schema: {
+      type: 'object',
+      properties: {
+        reply: { type: 'string', description: '給使用者看的回答（繁體中文）' },
+        proposes_change: { type: 'boolean', description: '是否提出修改後的模型' },
+        change_summary: { type: 'array', items: { type: 'string' }, description: '改了什麼，每點一句' },
+        model: TOOL.input_schema
+      },
+      required: ['reply', 'proposes_change']
+    }
+  };
+
+  function num(value) {
+    try {
+      var number = Frac.coerce(value).toNumber();
+      return Math.round(number * 1e10) / 1e10;
+    } catch (error) {
+      return 0;
+    }
+  }
+
+  /** 把目前的解析結果轉回 submit_model 的格式，當作對話的上下文 */
+  function modelToInput(result) {
+    if (!result || !result.model) {
+      return null;
+    }
+    if (result.network) {
+      var spec = result.network;
+      return {
+        kind: 'network',
+        network: {
+          type: spec.type,
+          unit: spec.unit || '',
+          nodes: spec.nodes.map(function (node) {
+            var item = { name: node.name, role: node.role };
+            if (node.role !== 'transship' && node.amount !== '') {
+              item.amount = num(node.amount);
+            }
+            return item;
+          }),
+          arcs: spec.arcs.map(function (arc) {
+            var item = { from: arc.from, to: arc.to, value: num(arc.value) };
+            if (arc.reverse !== '') {
+              item.reverse = num(arc.reverse);
+            }
+            return item;
+          }),
+          source: spec.source,
+          sink: spec.sink
+        }
+      };
+    }
+    var model = result.model;
+    var labels = (model.meta && model.meta.variableLabels) || model.varNames;
+    return {
+      kind: 'lp',
+      sense: model.sense,
+      objective_label: (model.meta && model.meta.objectiveLabel) || '',
+      objective_unit: (model.meta && model.meta.objectiveUnit) || '',
+      variables: model.varNames.map(function (name, index) {
+        return { label: labels[index] || name, integer: Boolean(model.integer[index]), binary: Boolean(model.binary[index]) };
+      }),
+      objective: model.c.map(num),
+      constraints: model.constraints.map(function (constraint, index) {
+        return { label: constraint.label || '限制式' + (index + 1), coefficients: constraint.a.map(num), op: constraint.op, rhs: num(constraint.b) };
+      })
+    };
+  }
+
+  function fmtNumber(value) {
+    try {
+      return modelLib.fmt(Frac.coerce(value), { digits: 4 });
+    } catch (error) {
+      return String(value);
+    }
+  }
+
+  /** 由本機求解目前的模型，整理成給 AI 讀的文字 */
+  function solutionSummary(result) {
+    if (!result || !result.model) {
+      return '（尚未建立模型）';
+    }
+    try {
+      if (result.network && LPC.network) {
+        var net = LPC.network.solve(result.network);
+        if (net.status !== 'optimal') {
+          return '狀態：' + (net.status === 'infeasible' ? '無可行解' : net.status);
+        }
+        var value = net.type === 'maxflow' ? net.maxFlow : net.z;
+        return [
+          '狀態：最佳解',
+          (net.type === 'maxflow' ? '最大流量 F* = ' : '最佳目標值 Z* = ') + fmtNumber(value),
+          '有流量的弧線：' + net.arcs.filter(function (arc) {
+            return arc.used;
+          }).map(function (arc) {
+            return arc.from + '→' + arc.to + ' = ' + fmtNumber(arc.flow);
+          }).join('、')
+        ].concat(net.path ? ['路徑：' + net.path.nodes.join(' → ')] : []).join('\n');
+      }
+      var model = result.model;
+      var input = modelLib.toSolverInput(model);
+      var integer = input.integer.some(Boolean) || input.binary.some(Boolean);
+      var solved = integer ? LPC.solver.solveInteger(input, { nodeLimit: 3000 }) : LPC.solver.solveLP(input, {});
+      if (solved.status !== 'optimal') {
+        return '狀態：' + (solved.status === 'infeasible' ? '無可行解' : solved.status === 'unbounded' ? '目標函數無界' : solved.status);
+      }
+      var labels = (model.meta && model.meta.variableLabels) || model.varNames;
+      var lines = ['狀態：最佳解' + (integer ? '（整數規劃，影子價格不適用）' : ''), '最佳目標值 Z* = ' + fmtNumber(solved.z)];
+      lines.push('決策變數：' + model.varNames.map(function (name, index) {
+        return labels[index] + ' = ' + fmtNumber(solved.x[index]);
+      }).join('、'));
+      (solved.constraints || []).forEach(function (info, index) {
+        var constraint = model.constraints[index];
+        if (!constraint || !info) {
+          return;
+        }
+        lines.push(
+          '限制式「' + (constraint.label || index + 1) + '」：左邊 = ' + fmtNumber(info.lhs) + '，右端值 = ' + fmtNumber(constraint.b) +
+            (info.binding ? '（緊束）' : '（剩餘 ' + fmtNumber(info.slack) + '）') +
+            (!integer && info.shadow !== undefined && info.shadow !== null ? '，影子價格 = ' + fmtNumber(info.shadow) : '')
+        );
+      });
+      return lines.join('\n');
+    } catch (error) {
+      return '（求解時發生錯誤：' + error.message + '）';
+    }
+  }
+
+  var OP_TEXT = { '<=': '≤', '>=': '≥', '=': '=' };
+
+  function shortLabels(model) {
+    return ((model.meta && model.meta.variableLabels) || model.varNames).map(shortLabel);
+  }
+
+  function sameNumber(left, right) {
+    try {
+      return Frac.coerce(left).eq(Frac.coerce(right));
+    } catch (error) {
+      return String(left) === String(right);
+    }
+  }
+
+  function constraintText(constraint, labels) {
+    return formatTerms(constraint.a.map(String), labels) + ' ' + OP_TEXT[constraint.op] + ' ' + fmtNumber(constraint.b);
+  }
+
+  /** 比較兩個網路規格，列出變更 */
+  function diffNetwork(before, after) {
+    var out = [];
+    var NET = LPC.network;
+    if (before.type !== after.type) {
+      out.push('題型：' + NET.TYPES[before.type].name + ' → ' + NET.TYPES[after.type].name);
+    }
+    if (after.type !== 'transship') {
+      if (before.source !== after.source) {
+        out.push('起點：' + before.source + ' → ' + after.source);
+      }
+      if (before.sink !== after.sink) {
+        out.push('終點：' + before.sink + ' → ' + after.sink);
+      }
+    }
+    var oldNodes = {};
+    before.nodes.forEach(function (node) {
+      oldNodes[node.name] = node;
+    });
+    var newNames = {};
+    after.nodes.forEach(function (node) {
+      newNames[node.name] = true;
+      var old = oldNodes[node.name];
+      if (!old) {
+        out.push('新增節點：' + node.name + (node.amount ? '（' + NET.ROLE_NAMES[node.role] + ' ' + node.amount + '）' : ''));
+        return;
+      }
+      if (old.role !== node.role) {
+        out.push(node.name + '：' + NET.ROLE_NAMES[old.role] + ' → ' + NET.ROLE_NAMES[node.role]);
+      }
+      if (node.role !== 'transship' && old.amount !== '' && node.amount !== '' && !sameNumber(old.amount, node.amount)) {
+        out.push(node.name + (node.role === 'supply' ? ' 供應量：' : ' 需求量：') + old.amount + ' → ' + node.amount);
+      }
+    });
+    before.nodes.forEach(function (node) {
+      if (!newNames[node.name]) {
+        out.push('刪除節點：' + node.name);
+      }
+    });
+    var key = function (arc) {
+      return arc.from + ' → ' + arc.to;
+    };
+    var oldArcs = {};
+    before.arcs.forEach(function (arc) {
+      oldArcs[key(arc)] = arc;
+    });
+    var seen = {};
+    after.arcs.forEach(function (arc) {
+      var old = oldArcs[key(arc)];
+      seen[key(arc)] = true;
+      if (!old) {
+        out.push('新增弧線：' + key(arc) + ' ' + arc.value);
+        return;
+      }
+      if (!sameNumber(old.value, arc.value)) {
+        out.push('弧線 ' + key(arc) + '：' + old.value + ' → ' + arc.value);
+      }
+      if ((old.reverse || '') !== (arc.reverse || '') && !(old.reverse && arc.reverse && sameNumber(old.reverse, arc.reverse))) {
+        out.push('弧線 ' + key(arc) + ' 反向：' + (old.reverse || '無') + ' → ' + (arc.reverse || '無'));
+      }
+    });
+    before.arcs.forEach(function (arc) {
+      if (!seen[key(arc)]) {
+        out.push('刪除弧線：' + key(arc));
+      }
+    });
+    return out;
+  }
+
+  /** 比較修改前後的模型，列出使用者看得懂的變更清單（例如「人力 右端值：120 → 150」） */
+  function describeChanges(beforeResult, afterResult) {
+    if (!afterResult || !afterResult.model) {
+      return [];
+    }
+    if (!beforeResult || !beforeResult.model) {
+      return ['建立新模型：' + afterResult.model.varNames.length + ' 個變數、' + afterResult.model.constraints.length + ' 條限制式'];
+    }
+    if (beforeResult.network && afterResult.network) {
+      return diffNetwork(beforeResult.network, afterResult.network);
+    }
+    if (Boolean(beforeResult.network) !== Boolean(afterResult.network)) {
+      return ['模型種類改變：' + (afterResult.network ? '改成網路模型' : '改成一般線性規劃')];
+    }
+    var before = beforeResult.model;
+    var after = afterResult.model;
+    var out = [];
+    var oldLabels = shortLabels(before);
+    var newLabels = shortLabels(after);
+    if (before.sense !== after.sense) {
+      out.push('目標方向：' + (before.sense === 'max' ? '最大化' : '最小化') + ' → ' + (after.sense === 'max' ? '最大化' : '最小化'));
+    }
+    var sameVariables = before.varNames.length === after.varNames.length;
+    if (!sameVariables) {
+      out.push('決策變數：' + oldLabels.join('、') + ' → ' + newLabels.join('、'));
+    } else {
+      newLabels.forEach(function (label, index) {
+        if (label !== oldLabels[index]) {
+          out.push('變數名稱：' + oldLabels[index] + ' → ' + label);
+        }
+      });
+      after.c.forEach(function (value, index) {
+        if (!sameNumber(before.c[index], value)) {
+          out.push('目標係數 ' + newLabels[index] + '：' + fmtNumber(before.c[index]) + ' → ' + fmtNumber(value));
+        }
+      });
+    }
+    var used = {};
+    after.constraints.forEach(function (constraint, index) {
+      var label = constraint.label || '限制式' + (index + 1);
+      var match = -1;
+      before.constraints.forEach(function (old, oldIndex) {
+        if (match < 0 && !used[oldIndex] && (old.label || '限制式' + (oldIndex + 1)) === label) {
+          match = oldIndex;
+        }
+      });
+      if (match < 0 && before.constraints[index] && !used[index] && !after.constraints.some(function (other) {
+        return other.label === before.constraints[index].label;
+      })) {
+        match = index;
+      }
+      if (match < 0) {
+        out.push('新增限制式「' + label + '」：' + constraintText(constraint, newLabels));
+        return;
+      }
+      used[match] = true;
+      var old = before.constraints[match];
+      var oldLabel = old.label || '限制式' + (match + 1);
+      if (oldLabel !== label) {
+        out.push('限制式名稱：' + oldLabel + ' → ' + label);
+      }
+      if (sameVariables) {
+        constraint.a.forEach(function (value, column) {
+          if (!sameNumber(old.a[column], value)) {
+            out.push('「' + label + '」中 ' + newLabels[column] + ' 的係數：' + fmtNumber(old.a[column]) + ' → ' + fmtNumber(value));
+          }
+        });
+      } else {
+        var oldText = constraintText(old, oldLabels);
+        var newText = constraintText(constraint, newLabels);
+        if (oldText !== newText) {
+          out.push('「' + label + '」：' + oldText + ' → ' + newText);
+        }
+        return;
+      }
+      if (old.op !== constraint.op) {
+        out.push('「' + label + '」的關係符號：' + OP_TEXT[old.op] + ' → ' + OP_TEXT[constraint.op]);
+      }
+      if (!sameNumber(old.b, constraint.b)) {
+        out.push('「' + label + '」右端值：' + fmtNumber(old.b) + ' → ' + fmtNumber(constraint.b));
+      }
+    });
+    before.constraints.forEach(function (old, index) {
+      if (!used[index]) {
+        out.push('刪除限制式「' + (old.label || '限制式' + (index + 1)) + '」');
+      }
+    });
+    if (sameVariables) {
+      after.varNames.forEach(function (name, index) {
+        var oldType = before.binary[index] ? '0-1' : before.integer[index] ? '整數' : '連續';
+        var newType = after.binary[index] ? '0-1' : after.integer[index] ? '整數' : '連續';
+        if (oldType !== newType) {
+          out.push(newLabels[index] + ' 的型態：' + oldType + ' → ' + newType);
+        }
+      });
+    }
+    return out;
+  }
+
+  /**
+   * 送出一輪對話。history：之前的對話 [{ role: 'user'|'assistant', text }]；
+   * context：{ problem: 原始題目, current: 目前的解析結果 }。
+   * 回傳 Promise<{ reply, proposal, changes, aiSummary, rejected }>。
+   */
+  function chat(message, history, context, options) {
+    var info = context || {};
+    var current = info.current || null;
+    var currentInput = modelToInput(current);
+    var contextText = [
+      '【原始題目】',
+      info.problem ? String(info.problem) : '（使用者沒有提供題目文字）',
+      '',
+      '【目前模型】',
+      currentInput ? JSON.stringify(currentInput) : '（尚未建立模型）',
+      '',
+      '【目前最佳解】',
+      solutionSummary(current),
+      '',
+      '【使用者的問題】',
+      String(message)
+    ].join('\n');
+    var turns = (history || [])
+      .filter(function (turn) {
+        return turn && turn.text;
+      })
+      .slice(-12)
+      .map(function (turn) {
+        return { role: turn.role === 'assistant' ? 'assistant' : 'user', text: turn.text };
+      });
+    turns.push({ role: 'user', text: contextText });
+    /* 兩個服務都要求對話以使用者開頭、且使用者／助理交替（上一輪失敗時會連續兩則使用者訊息，合併起來） */
+    while (turns.length && turns[0].role !== 'user') {
+      turns.shift();
+    }
+    turns = turns.reduce(function (list, turn) {
+      var last = list[list.length - 1];
+      if (last && last.role === turn.role) {
+        last.text += '\n\n' + turn.text;
+      } else {
+        list.push({ role: turn.role, text: turn.text });
+      }
+      return list;
+    }, []);
+    var opts = {};
+    Object.keys(options || {}).forEach(function (key) {
+      opts[key] = options[key];
+    });
+    opts.spec = { system: CHAT_SYSTEM, tool: CHAT_TOOL, turns: turns };
+    return requestModel(message, opts).then(function (reply) {
+      var input = reply.input || {};
+      var answer = chatText(input.reply || '');
+      var result = { reply: answer, proposal: null, changes: [], aiSummary: cleanList(input.change_summary), rejected: null, raw: input };
+      var wantsChange = input.proposes_change === true || input.proposes_change === 'true';
+      if (wantsChange && input.model && typeof input.model === 'object') {
+        var proposal = toResult(input.model, { model: reply.model, usage: reply.usage, provider: reply.provider });
+        if (proposal.ok) {
+          result.proposal = proposal;
+          result.changes = describeChanges(current, proposal);
+        } else {
+          result.rejected = proposal.warnings;
+        }
+      } else if (wantsChange) {
+        result.rejected = ['AI 說要修改模型，但沒有附上修改後的模型。'];
+      }
+      if (!result.reply) {
+        result.reply = result.proposal ? '我依照你的要求修改了模型。' : '（AI 沒有提供文字回答）';
+      }
+      return result;
+    });
+  }
+
   LPC.ai = {
     PROVIDERS: PROVIDERS,
     DEFAULT_PROVIDER: DEFAULT_PROVIDER,
@@ -1039,6 +1502,11 @@
     parse: parse,
     sameModel: sameModel,
     crossCheck: crossCheck,
-    plainText: plainText
+    plainText: plainText,
+    CHAT_TOOL: CHAT_TOOL,
+    chat: chat,
+    modelToInput: modelToInput,
+    solutionSummary: solutionSummary,
+    describeChanges: describeChanges
   };
 })(typeof window !== 'undefined' ? window : globalThis);
