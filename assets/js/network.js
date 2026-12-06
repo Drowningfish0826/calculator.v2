@@ -478,7 +478,7 @@
       lp =
         type === 'shortest'
           ? LPC.solver.solveInteger(input, { nodeLimit: opts.nodeLimit || 3000 })
-          : LPC.solver.solveLP(input, {});
+          : LPC.solver.solveLP(input, { checkAlternative: false });
     } catch (error) {
       return { ok: false, status: 'error', errors: ['求解時發生錯誤：' + error.message], type: type, built: built };
     }
@@ -492,6 +492,9 @@
       steps: buildSteps(spec, built)
     };
 
+    if (lp && lp.status === 'limit' && !lp.x) {
+      return extend(base, { ok: false, status: 'error', errors: [lp.message || '分支定界達到上限，仍未找到整數解。'] });
+    }
     if (!lp || lp.status === 'infeasible' || !lp.x) {
       var message =
         type === 'shortest'

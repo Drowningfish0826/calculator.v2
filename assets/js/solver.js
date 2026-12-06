@@ -301,14 +301,18 @@
       var normalized = {
         a: constraint.a.map(Frac.coerce),
         op: normalizeOperator(constraint.op),
-        b: Frac.coerce(constraint.b)
+        b: Frac.coerce(constraint.b),
+        flipped: false
       };
+      /* 保留原本的寫法：敏感度分析要以使用者輸入的限制式回報 */
+      normalized.original = { a: normalized.a, op: normalized.op, b: normalized.b };
       if (normalized.b.isNeg()) {
         normalized.a = normalized.a.map(function (value) {
           return value.neg();
         });
         normalized.b = normalized.b.neg();
         normalized.op = flipOperator(normalized.op);
+        normalized.flipped = true;
       }
       return normalized;
     });
@@ -506,6 +510,8 @@
     }
 
     var solution = extractSolution({
+      model: model,
+      checkAlternative: opts.checkAlternative !== false,
       tableau: tableau,
       colMeta: colMeta,
       varColumns: varColumns,
@@ -583,25 +589,40 @@
       }
     }
 
+    /*
+     * 右端值為負的限制式在標準化時整條乘以 −1（≤ 與 ≥ 互換）。
+     * 對偶值與右端值範圍是對「翻轉後」的限制式算的，回報前要換回使用者原本的寫法：
+     * 原本 b 增加 1 ＝ 翻轉後 b 減少 1，所以影子價格變號、允許的增減量對調。
+     */
     var constraintInfo = context.constraints.map(function (constraint, index) {
+      var original = constraint.original || constraint;
       var leftHandSide = Frac.zero();
-      constraint.a.forEach(function (coefficient, position) {
+      original.a.forEach(function (coefficient, position) {
         leftHandSide = leftHandSide.add(coefficient.mul(values[position]));
       });
-      var difference = leftHandSide.sub(constraint.b);
-      var slackValue = constraint.op === '<=' ? difference.neg() : difference;
+      var difference = leftHandSide.sub(original.b);
+      var slackValue = original.op === '<=' ? difference.neg() : difference;
       var isRedundant = redundantRows[index] === true;
+      var shadow = isRedundant ? Frac.zero() : duals[index];
+      var range = isRedundant ? null : computeRhsRange(index, tableau, rowCount, initialBasisOfRow[index]);
+      if (constraint.flipped) {
+        shadow = shadow.neg();
+        range = range ? { down: range.up, up: range.down } : null;
+      }
       return {
         index: index,
-        op: constraint.op,
-        rhs: constraint.b,
+        op: original.op,
+        rhs: original.b,
         lhs: leftHandSide,
         slack: slackValue,
-        binding: leftHandSide.eq(constraint.b),
-        shadow: isRedundant ? Frac.zero() : duals[index],
-        range: redundantRows[index] === true ? null : computeRhsRange(index, tableau, rowCount, initialBasisOfRow[index]),
+        binding: leftHandSide.eq(original.b),
+        shadow: shadow,
+        range: range,
         redundant: isRedundant
       };
+    });
+    duals = constraintInfo.map(function (info) {
+      return info.shadow;
     });
 
     var objectiveRanges = computeObjectiveRanges({
@@ -637,8 +658,21 @@
       if (meta.kind !== 'var' || basicRowOfColumn[colIndex] >= 0) {
         continue;
       }
-      if (tableau.d[colIndex].isZero()) {
+      if (tableau.d[colIndex].isZero() && alternativeVariables.indexOf(meta.owner) < 0) {
         alternativeVariables.push(meta.owner);
+      }
+    }
+    /*
+     * 只看「非基變數檢定數為 0」會漏掉（鬆弛變數檢定數為 0）也會誤報（退化時走 0 步）。
+     * 改用精確檢查：在最佳面上找另一個點，找得到才算多重最佳解，並附上那一組解。
+     */
+    var alternative = alternativeVariables.length > 0;
+    var alternativeExample = null;
+    if (context.checkAlternative && context.model) {
+      var check = findAlternative(context.model, context.constraints, values, zValue, context.freeVariables);
+      if (check) {
+        alternative = check.alternative;
+        alternativeExample = check.example;
       }
     }
 
@@ -652,12 +686,123 @@
       varInfo: varInfo,
       constraints: constraintInfo,
       duals: duals,
-      alternative: alternativeVariables.length > 0,
-      alternativeVariables: alternativeVariables,
+      alternative: alternative,
+      alternativeVariables: alternative ? alternativeVariables : [],
+      alternativeExample: alternativeExample,
       artificialInBasis: artificialInBasis,
       freeVariables: context.freeVariables,
       objective: context.tableau.c.slice(context.varCount)
     };
+  }
+
+  /** 精確高斯消去求矩陣的秩 */
+  function rankOf(rows, columnCount) {
+    var matrix = rows.map(function (row) {
+      return row.slice();
+    });
+    var rank = 0;
+    for (var col = 0; col < columnCount && rank < matrix.length; col += 1) {
+      var pivot = -1;
+      for (var row = rank; row < matrix.length; row += 1) {
+        if (!matrix[row][col].isZero()) {
+          pivot = row;
+          break;
+        }
+      }
+      if (pivot < 0) {
+        continue;
+      }
+      var swap = matrix[pivot];
+      matrix[pivot] = matrix[rank];
+      matrix[rank] = swap;
+      for (var other = rank + 1; other < matrix.length; other += 1) {
+        if (matrix[other][col].isZero()) {
+          continue;
+        }
+        var factor = matrix[other][col].div(matrix[rank][col]);
+        for (var k = col; k < columnCount; k += 1) {
+          matrix[other][k] = matrix[other][k].sub(factor.mul(matrix[rank][k]));
+        }
+      }
+      rank += 1;
+    }
+    return rank;
+  }
+
+  /**
+   * 判斷最佳解是否唯一。x* 是頂點時，令 g = 在 x* 緊束的所有不等式（含 xⱼ ≥ 0）的外法向量總和，
+   * 則 x* 是 g·x 在可行域上「唯一」的最大點。所以在最佳面 {可行, c·x = Z*} 上最小化 g·x：
+   * 最小值 < g·x* ⟺ 最佳面上還有別的點 ⟺ 多重最佳解；最小化得到的點就是另一組最佳解。
+   * 變數不受非負限制時，若限制式的秩小於變數個數，可行域含整條直線，最佳面也一定不唯一。
+   */
+  function findAlternative(model, constraints, values, zValue, freeVariables) {
+    var count = values.length;
+    var direction = [];
+    var j;
+    for (j = 0; j < count; j += 1) {
+      direction.push(Frac.zero());
+    }
+    var rows = [];
+    constraints.forEach(function (constraint) {
+      var original = constraint.original || constraint;
+      rows.push(original.a);
+      if (original.op === '=') {
+        return;
+      }
+      var lhs = Frac.zero();
+      original.a.forEach(function (coefficient, position) {
+        lhs = lhs.add(coefficient.mul(values[position]));
+      });
+      if (!lhs.eq(original.b)) {
+        return;
+      }
+      var outward = original.op === '<=' ? 1 : -1;
+      original.a.forEach(function (coefficient, position) {
+        direction[position] = outward > 0 ? direction[position].add(coefficient) : direction[position].sub(coefficient);
+      });
+    });
+    if (freeVariables) {
+      if (rankOf(rows, count) < count) {
+        return { alternative: true, example: null };
+      }
+    } else {
+      for (j = 0; j < count; j += 1) {
+        if (values[j].isZero()) {
+          direction[j] = direction[j].sub(Frac.one());
+        }
+      }
+    }
+    var objective = model.c.map(Frac.coerce);
+    var face = {
+      sense: 'min',
+      c: direction,
+      nonNeg: !freeVariables,
+      constraints: (model.constraints || [])
+        .map(function (constraint) {
+          return { a: constraint.a, op: constraint.op, b: constraint.b };
+        })
+        .concat([{ a: objective, op: '=', b: zValue }])
+    };
+    var check;
+    try {
+      check = solveLP(face, { record: false, checkAlternative: false });
+    } catch (error) {
+      return null;
+    }
+    var current = Frac.zero();
+    direction.forEach(function (weight, position) {
+      current = current.add(weight.mul(values[position]));
+    });
+    if (check.status === 'unbounded') {
+      return { alternative: true, example: null };
+    }
+    if (check.status !== 'optimal') {
+      return null;
+    }
+    if (check.z.lt(current)) {
+      return { alternative: true, example: check.x };
+    }
+    return { alternative: false, example: null };
   }
 
   /**
@@ -804,16 +949,28 @@
       var boundRow = new Array(varCount).fill(Frac.zero());
       boundRow[j] = Frac.one();
       baseModel.constraints.push({ a: boundRow, op: '<=', b: Frac.one() });
+      /* 變數不受非負限制時，0-1 變數還需要 ≥ 0，否則可能取到 −1、−2… */
+      if (model.nonNeg === false) {
+        baseModel.constraints.push({ a: boundRow.slice(), op: '>=', b: Frac.zero() });
+      }
     }
 
     var originalConstraintCount = (model.constraints || []).length;
-    var rootRelaxation = solveLP(baseModel, { record: false });
+    var rootRelaxation = solveLP(baseModel, { record: false, checkAlternative: false });
     rootRelaxation.integer = true;
     if (rootRelaxation.status === 'infeasible' || rootRelaxation.status === 'unbounded') {
       rootRelaxation.lpRelaxation = rootRelaxation;
       return rootRelaxation;
     }
 
+    if (rootRelaxation.status !== 'optimal') {
+      rootRelaxation.lpRelaxation = rootRelaxation;
+      return rootRelaxation;
+    }
+
+    var timeLimit = opts.timeLimitMs || 0;
+    var started = Date.now();
+    var timedOut = false;
     var stack = [{ extras: [], depth: 0, bound: rootRelaxation.z }];
     var incumbent = null;
     var incumbentNode = null;
@@ -822,6 +979,10 @@
     var pruned = 0;
 
     while (stack.length > 0 && nodeCount < nodeLimit) {
+      if (timeLimit && Date.now() - started > timeLimit) {
+        timedOut = true;
+        break;
+      }
       var node = stack.pop();
       if (incumbent && !isBetter(node.bound, incumbent, sense)) {
         pruned += 1;
@@ -829,7 +990,7 @@
       }
       nodeCount += 1;
 
-      var lp = solveLP(withExtras(baseModel, node.extras), { record: false });
+      var lp = solveLP(withExtras(baseModel, node.extras), { record: false, checkAlternative: false });
       if (lp.status === 'infeasible') {
         branchLog.push({ depth: node.depth, verdict: 'infeasible' });
         continue;
@@ -889,6 +1050,26 @@
       });
     }
 
+    var stopped = stack.length > 0 && (timedOut || nodeCount >= nodeLimit);
+    if (!incumbentNode && stopped) {
+      /* 還沒找到整數解就停下來：不能說「無整數可行解」，只能說不知道 */
+      return {
+        ok: false,
+        status: 'limit',
+        sense: sense,
+        integer: true,
+        nodes: nodeCount,
+        branchLog: branchLog,
+        lpRelaxation: rootRelaxation,
+        variableNames: model.variableNames,
+        x: null,
+        z: null,
+        constraints: [],
+        message:
+          (timedOut ? '分支定界超過時間上限' : '分支定界達到節點上限（' + nodeLimit + ' 個）') +
+          '，仍未找到任何整數解。這不代表無解；請縮小變數範圍或加上更多限制後再試。'
+      };
+    }
     if (!incumbentNode) {
       return {
         ok: true,
@@ -909,8 +1090,13 @@
     result.pruned = pruned;
     result.branchLog = branchLog;
     result.lpRelaxation = rootRelaxation;
-    result.hitLimit = stack.length > 0 && nodeCount >= nodeLimit;
+    result.hitLimit = stopped;
+    result.timedOut = timedOut;
     result.status = result.hitLimit ? 'limit' : 'optimal';
+    /* 最後節點 LP 的「多重最佳解」說的是加了分支條件的 LP，不代表整數解不唯一，不顯示 */
+    result.alternative = false;
+    result.alternativeVariables = [];
+    result.alternativeExample = null;
     result.originalConstraintCount = originalConstraintCount;
     /* 只保留使用者原本設定的限制式；0-1 上界與分支條件屬於求解過程，不列入分析 */
     result.constraints = (result.constraints || []).slice(0, originalConstraintCount);

@@ -233,7 +233,8 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   /**
@@ -350,14 +351,14 @@
     if (integerNames.length) {
       lines.push(
         '<span class="mathline mathline-muted">' +
-          integerNames.join(', ') +
+          integerNames.map(escapeHTML).join(', ') +
           ' ∈ ℤ（整數）</span>'
       );
     }
     if (binaryNames.length) {
       lines.push(
         '<span class="mathline mathline-muted">' +
-          binaryNames.join(', ') +
+          binaryNames.map(escapeHTML).join(', ') +
           ' ∈ {0, 1}（0-1 變數）</span>'
       );
     }
@@ -511,19 +512,93 @@
   }
 
   function deserialize(raw) {
-    if (!raw || !raw.v) {
+    if (!raw || !Array.isArray(raw.v)) {
       return null;
     }
-    return create({
+    return fromJSON({
       sense: raw.s,
       varNames: raw.v,
       c: raw.c,
       nonNeg: raw.n !== false,
       integer: raw.i || [],
       binary: raw.b || [],
-      constraints: (raw.r || []).map(function (row) {
-        return { a: row[0], op: row[1], b: row[2], label: row[3] };
+      constraints: (Array.isArray(raw.r) ? raw.r : []).map(function (row) {
+        return Array.isArray(row) ? { a: row[0], op: row[1], b: row[2], label: row[3] } : null;
       })
+    });
+  }
+
+  /* --------------------------------------------------------------------- */
+  /* 外部資料（分享連結、JSON 匯入、瀏覽器暫存）的整理                      */
+  /* --------------------------------------------------------------------- */
+
+  function textValue(value, fallback, maxLength) {
+    if (value === undefined || value === null) {
+      return fallback;
+    }
+    if (typeof value !== 'string' && typeof value !== 'number') {
+      return fallback;
+    }
+    return String(value).slice(0, maxLength || 200);
+  }
+
+  /**
+   * 把不可信任的物件整理成合法模型：型別一律轉成字串／布林、限制數量與長度，
+   * 結構不對就回傳 null。不在這裡判斷數字是否有效（交給 validate 顯示錯誤）。
+   */
+  function fromJSON(raw) {
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.varNames) || !raw.varNames.length) {
+      return null;
+    }
+    if (raw.varNames.length > MAX_VARIABLES || (Array.isArray(raw.constraints) && raw.constraints.length > MAX_CONSTRAINTS)) {
+      return null;
+    }
+    var count = raw.varNames.length;
+    function list(source, fallback, length) {
+      var out = [];
+      for (var index = 0; index < length; index += 1) {
+        out.push(Array.isArray(source) ? textValue(source[index], fallback, 60) : fallback);
+      }
+      return out;
+    }
+    function flags(source) {
+      var out = [];
+      for (var index = 0; index < count; index += 1) {
+        out.push(Array.isArray(source) ? source[index] === true : false);
+      }
+      return out;
+    }
+    var meta = raw.meta && typeof raw.meta === 'object' ? raw.meta : {};
+    function labelList(source, length) {
+      return Array.isArray(source) ? list(source, '', length) : [];
+    }
+    var constraints = (Array.isArray(raw.constraints) ? raw.constraints : []).filter(function (row) {
+      return row && typeof row === 'object';
+    });
+    return create({
+      sense: raw.sense === 'min' ? 'min' : 'max',
+      varNames: list(raw.varNames, '', count).map(function (name, index) {
+        return name || 'x' + (index + 1);
+      }),
+      c: list(raw.c, '0', count),
+      nonNeg: raw.nonNeg !== false,
+      integer: flags(raw.integer),
+      binary: flags(raw.binary),
+      constraints: constraints.map(function (row) {
+        return {
+          a: list(row.a, '0', count),
+          op: row.op === '>=' || row.op === '=' ? row.op : '<=',
+          b: textValue(row.b, '0', 60),
+          label: textValue(row.label, '', 60)
+        };
+      }),
+      meta: {
+        objectiveLabel: textValue(meta.objectiveLabel, '', 40),
+        objectiveUnit: textValue(meta.objectiveUnit, '', 20),
+        variableUnit: textValue(meta.variableUnit, '', 20),
+        variableLabels: labelList(meta.variableLabels, count),
+        resourceLabels: labelList(meta.resourceLabels, constraints.length)
+      }
     });
   }
 
@@ -659,13 +734,20 @@
         return constraint.binding && !constraint.shadow.isZero();
       })
       .map(function (constraint) {
+        /*
+         * 影子價格 = 右端值增加 1 時目標值的變化。對「≤」來說增加右端值是放寬，
+         * 對「≥」來說是要求更嚴，所以用「右端值每增加 1」描述，方向才不會講反。
+         */
         var direction = constraint.shadow.isPos() ? '增加' : '減少';
+        var meaning = constraint.op === '<=' ? '（多 1 單位資源）' : constraint.op === '>=' ? '（最低要求提高 1）' : '';
         return (
           '「' +
           resourceLabel(model, constraint.index) +
-          '」每放寬 1 單位，' +
+          '」右端值每增加 1' +
+          meaning +
+          '，' +
           info.objectiveLabel +
-          '可' +
+          '會' +
           direction +
           ' ' +
           fmtGrouped(constraint.shadow.abs()) +
@@ -676,12 +758,13 @@
       notes.push({
         kind: 'shadow',
         title: '資源邊際價值（影子價格）',
-        text: shadowLines.join('；') + '。這是評估「是否值得加購資源」的依據。'
+        text: shadowLines.join('；') + '。在敏感度分析的允許範圍內成立，是評估「是否值得加購資源」的依據。'
       });
     }
 
+    /* 非基變數的減價成本：最大化時為負、最小化時為正，都代表「硬放進來會讓目標變差」 */
     var blockedVariables = result.varInfo.filter(function (variable) {
-      return !variable.basic && variable.reducedCost.sign() < 0;
+      return !variable.basic && !variable.reducedCost.isZero() && variable.value.isZero();
     });
     if (blockedVariables.length) {
       notes.push({
@@ -745,6 +828,7 @@
     constraintText: constraintText,
     encode: encode,
     decode: decode,
+    fromJSON: fromJSON,
     interpret: interpret,
     objectiveSummary: objectiveSummary,
     metaOf: metaOf,

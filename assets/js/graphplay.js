@@ -166,7 +166,7 @@
     try {
       return needsInteger
         ? LPC.solver.solveInteger(input, { record: false, nodeLimit: 3000 })
-        : LPC.solver.solveLP(input, { record: false });
+        : LPC.solver.solveLP(input, { record: false, checkAlternative: false });
     } catch (error) {
       return { status: 'error', message: error.message };
     }
