@@ -3404,3 +3404,64 @@ body.mode-text .mobile-bar {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* ═══════════════════════════════════════════════════════════════════════
+ * 精簡畫面：說明文字預設隱藏，按上方「說明」才顯示
+ * ═══════════════════════════════════════════════════════════════════════ */
+body:not(.show-tips) .step-hint,
+body:not(.show-tips) .view-desc,
+body:not(.show-tips) .tip {
+  display: none;
+}
+
+.btn-tips[aria-pressed='true'] {
+  color: var(--pruss);
+  background: var(--pruss-soft);
+}
+
+/* 講義例題：下拉選單取代一整排按鈕 */
+.example-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.example-row .field-label {
+  margin: 0;
+}
+
+.example-select {
+  flex: 1 1 220px;
+  max-width: 360px;
+}
+
+/* 例題說明預設收合 */
+.example-details {
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  font-size: 13.5px;
+  color: var(--ink-2);
+}
+
+.example-details summary {
+  cursor: pointer;
+  padding: 9px 14px;
+  color: var(--ink-2);
+  list-style-position: inside;
+}
+
+.example-details[open] summary {
+  border-bottom: 1px solid var(--rule);
+}
+
+.example-details-body {
+  padding: 10px 14px 12px;
+  line-height: 1.75;
+}
+
+.goal-hard-empty {
+  margin: 0;
+  font-size: 13px;
+}

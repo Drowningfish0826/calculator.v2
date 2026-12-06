@@ -134,14 +134,15 @@
       })
       .join('');
 
-    var chips = NET.examples
-      .map(function (example) {
-        return (
-          '<button type="button" class="chip' + (ns.exampleId === example.id ? ' is-on' : '') + '" data-n-example="' + example.id + '">' +
-          esc(example.title) + '</button>'
-        );
-      })
-      .join('');
+    var chips =
+      '<select class="select example-select" data-n-example-select aria-label="載入講義例題">' +
+      '<option value="">' + (ns.exampleId ? '換一個例題…' : '載入講義例題…') + '</option>' +
+      NET.examples
+        .map(function (example) {
+          return '<option value="' + example.id + '"' + (ns.exampleId === example.id ? ' selected' : '') + '>' + esc(example.title) + '</option>';
+        })
+        .join('') +
+      '</select>';
     var example = NET.findExample(ns.exampleId);
 
     var nodeRows = spec.nodes
@@ -202,15 +203,15 @@
       '<span class="step-hint">節點＋弧線 → 自動建立線性規劃</span></header>' +
       '<div class="field-group">' +
       '<div class="segmented net-type" role="radiogroup" aria-label="網路問題類型">' + typeButtons + '</div>' +
-      '<p class="net-type-hint">' + esc(info.hint) + '</p>' +
+      '<p class="net-type-hint tip">' + esc(info.hint) + '</p>' +
       '<div class="field-row">' +
       '<label class="field"><span class="field-label">問題名稱</span><input type="text" class="input" data-n-title value="' + esc(spec.title) + '" placeholder="例：Walsh 水果公司" autocomplete="off"></label>' +
       '<label class="field net-unit-field"><span class="field-label">單位</span><input type="text" class="input" data-n-unit value="' + esc(spec.unit) + '" placeholder="例：千噸" autocomplete="off"></label>' +
       '</div>' +
-      '<div class="sample-row"><span class="field-label">講義例題</span>' + chips + '</div>' +
+      '<div class="example-row"><span class="field-label">講義例題</span>' + chips + '</div>' +
       (example
-        ? '<div class="callout"><div class="callout-title">' + esc(example.title) + '</div>' + esc(example.description) +
-          '<br><span class="goal-example-note">' + esc(example.answer) + '</span></div>'
+        ? '<details class="example-details"><summary>題目說明：' + esc(example.title) + '</summary><div class="example-details-body">' +
+          esc(example.description) + '<br><span class="goal-example-note">' + esc(example.answer) + '</span></div></details>'
         : '') +
       '</div></section>' +
       '<section class="step">' +
@@ -429,7 +430,28 @@
       return { x: from.x + (dx / length) * distance, y: from.y + (dy / length) * distance };
     }
 
-    var edges = compiled.arcs
+    /* 已放好的標籤方框，用來避免標籤互相重疊（有流量的弧線先放，位置較好） */
+    var placed = [];
+    var arcOrder = compiled.arcs
+      .map(function (arc, index) {
+        var info = flowByKey[arc.i + '-' + arc.j];
+        var on = compiled.type === 'shortest' ? onPath[arc.from + '\u0000' + arc.to] : info && info.used;
+        return { index: index, on: Boolean(on) };
+      })
+      .sort(function (left, right) {
+        return (right.on ? 1 : 0) - (left.on ? 1 : 0) || left.index - right.index;
+      });
+    function overlaps(box) {
+      return placed.some(function (other) {
+        return Math.abs(box.x - other.x) * 2 < box.w + other.w && Math.abs(box.y - other.y) * 2 < box.h + other.h;
+      }) || position.some(function (p) {
+        return Math.abs(box.x - p.x) < box.w / 2 + radius && Math.abs(box.y - p.y) < box.h / 2 + radius;
+      });
+    }
+    var edges = arcOrder
+      .map(function (entry) {
+        return compiled.arcs[entry.index];
+      })
       .map(function (arc) {
         var a = position[arc.i];
         var b = position[arc.j];
@@ -476,13 +498,33 @@
         } else {
           label = fmt(arc.value);
         }
-        var mid = {
-          x: 0.25 * start.x + 0.5 * control.x + 0.25 * end.x,
-          y: 0.25 * start.y + 0.5 * control.y + 0.25 * end.y
-        };
         var labelShift = bend ? (bend > 0 ? 9 : -9) : 0;
-        var lx = mid.x + nx * labelShift;
-        var ly = mid.y + ny * labelShift;
+        var pointAt = function (t) {
+          var u = 1 - t;
+          return {
+            x: u * u * start.x + 2 * u * t * control.x + t * t * end.x + nx * labelShift,
+            y: u * u * start.y + 2 * u * t * control.y + t * t * end.y + ny * labelShift
+          };
+        };
+        /* 在弧線上找一個不和其他標籤或節點重疊的位置 */
+        var labelWidth = label.length * 7.2 + 8;
+        var spot = null;
+        [0.5, 0.38, 0.62, 0.28, 0.72, 0.2, 0.8].some(function (t) {
+          var point = pointAt(t);
+          var box = { x: point.x, y: point.y, w: labelWidth, h: 15 };
+          if (!overlaps(box)) {
+            spot = box;
+            return true;
+          }
+          return false;
+        });
+        if (!spot) {
+          var fallback = pointAt(0.5);
+          spot = { x: fallback.x, y: fallback.y, w: labelWidth, h: 15 };
+        }
+        placed.push(spot);
+        var lx = spot.x;
+        var ly = spot.y;
         var d = bend
           ? 'M' + start.x.toFixed(1) + ',' + start.y.toFixed(1) + ' Q' + control.x.toFixed(1) + ',' + control.y.toFixed(1) + ' ' + end.x.toFixed(1) + ',' + end.y.toFixed(1)
           : 'M' + start.x.toFixed(1) + ',' + start.y.toFixed(1) + ' L' + end.x.toFixed(1) + ',' + end.y.toFixed(1);
@@ -494,9 +536,7 @@
         );
       })
       /* 有流量的弧線畫在上層 */
-      .sort(function (left, right) {
-        return (left.indexOf('is-on') >= 0) - (right.indexOf('is-on') >= 0);
-      })
+      .reverse()
       .join('');
 
     var nodes = compiled.nodes
@@ -1048,6 +1088,12 @@
 
     host.addEventListener('change', function (event) {
       var target = event.target;
+      if (target.matches('[data-n-example-select]')) {
+        if (target.value) {
+          loadExample(target.value);
+        }
+        return;
+      }
       if (target.matches('[data-n-role]')) {
         var node = ns.spec.nodes[Number(target.getAttribute('data-n-role'))];
         node.role = target.value;

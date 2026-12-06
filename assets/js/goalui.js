@@ -112,14 +112,15 @@
     var spec = gs.spec;
     var n = spec.varNames.length;
 
-    var exampleChips = GP.examples
-      .map(function (example) {
-        return (
-          '<button type="button" class="chip' + (gs.exampleId === example.id ? ' is-on' : '') +
-          '" data-g-example="' + example.id + '" title="' + esc(example.description) + '">' + esc(example.title) + '</button>'
-        );
-      })
-      .join('');
+    var exampleChips =
+      '<select class="select example-select" data-g-example-select aria-label="載入講義例題">' +
+      '<option value="">' + (gs.exampleId ? '換一個例題…' : '載入講義例題…') + '</option>' +
+      GP.examples
+        .map(function (example) {
+          return '<option value="' + example.id + '"' + (gs.exampleId === example.id ? ' selected' : '') + '>' + esc(example.title) + '</option>';
+        })
+        .join('') +
+      '</select>';
 
     var currentExample = GP.examples.filter(function (example) {
       return example.id === gs.exampleId;
@@ -147,12 +148,12 @@
       '<div class="field-group">' +
       '<div class="field-row"><label class="field"><span class="field-label">問題名稱</span>' +
       '<input type="text" class="input" data-g-title value="' + esc(spec.title) + '" placeholder="例：Beaver Creek 陶器製造公司" autocomplete="off"></label></div>' +
-      '<div class="sample-row"><span class="field-label">講義例題</span>' + exampleChips + '</div>' +
+      '<div class="example-row"><span class="field-label">講義例題</span>' + exampleChips + '</div>' +
       (currentExample
-        ? '<div class="callout"><div class="callout-title">' + esc(currentExample.title) + '</div>' +
-          esc(currentExample.description) + (currentExample.note ? '<br><span class="goal-example-note">' + esc(currentExample.note) + '</span>' : '') + '</div>'
+        ? '<details class="example-details"><summary>題目說明：' + esc(currentExample.title) + '</summary><div class="example-details-body">' +
+          esc(currentExample.description) + (currentExample.note ? '<br><span class="goal-example-note">' + esc(currentExample.note) + '</span>' : '') + '</div></details>'
         : '') +
-      '<div class="goal-legend">' +
+      '<div class="goal-legend tip">' +
       '<div><b>d<sub>i</sub><sup>−</sup></b> 不足量：實際值低於目標值的部分</div>' +
       '<div><b>d<sub>i</sub><sup>+</sup></b> 超額量：實際值高於目標值的部分</div>' +
       '<div><b>優先順序</b> 填 1、2、3…（1 最優先）；<b>空白</b> 表示不去最小化這個偏離量</div>' +
@@ -226,8 +227,7 @@
 
   function renderHardList() {
     if (!gs.spec.hard.length) {
-      return '<div class="callout"><div class="callout-title">沒有系統限制式</div>' +
-        '所有條件都當作「可以偏離的目標」處理。若某個條件絕不能違反（例如人力、原料的絕對上限），才需要在這裡新增。</div>';
+      return '<p class="muted goal-hard-empty">目前沒有；絕不能違反的條件（例如原料的絕對上限）才需要新增。</p>';
     }
     return gs.spec.hard
       .map(function (row, rowIndex) {
@@ -560,7 +560,7 @@
       '<span class="view-desc">相當於講義的 Excel Solver 程序：先解最高優先層，把最佳值鎖成限制式，再解下一層。</span></div>' +
       renderWarnings(result) +
       '<ol class="goal-steps">' + items + '</ol>' +
-      '<div class="callout"><div class="callout-title">為什麼逐層求解會得到最滿意解？</div>' +
+      '<div class="callout tip"><div class="callout-title">為什麼逐層求解會得到最滿意解？</div>' +
       'Preemptive Goal Programming 假設高優先目標遠比低優先目標重要：先找出第一優先目標的最佳成果並固定，' +
       '再在不犧牲它的前提下改善第二優先目標，依此逐層進行。</div>' +
       '</div>'
@@ -877,6 +877,12 @@
     });
 
     host.addEventListener('change', function (event) {
+      if (event.target.matches('[data-g-example-select]')) {
+        if (event.target.value) {
+          loadExample(event.target.value);
+        }
+        return;
+      }
       var target = event.target;
       var spec = gs.spec;
       if (target.matches('[data-g-op]')) {
