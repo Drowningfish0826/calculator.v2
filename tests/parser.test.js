@@ -413,7 +413,7 @@ expectNetwork('沒寫起終點時提醒', '最短路徑\n1→2 4\n2→3 5\n1→3
   const r = P.parse(text);
   check('敘述型網路題：規則引擎誠實回報失敗', r.ok === false && r.confidence === 0);
   check('敘述型網路題：不列出亂抓的節點名稱', !(r.findings || []).some((f) => /每週最多可/.test(String(f.value))), JSON.stringify(r.findings));
-  check('敘述型網路題：建議改用 AI 解析', r.warnings.some((w) => /AI 解析/.test(w)));
+  check('敘述型網路題：建議改用 AI 解析', r.warnings.some((w) => /用 AI 讀題目/.test(w)));
 })();
 
 failures.forEach((line) => console.log(line));

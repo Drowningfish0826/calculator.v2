@@ -222,8 +222,8 @@
       '</div></div></div>' +
       '<div class="play-legend">' +
       '<span><i class="play-key is-region"></i>可行區域</span>' +
-      '<span><i class="play-key is-line"></i>限制式（可拖曳）</span>' +
-      '<span><i class="play-key is-binding"></i>緊束限制式</span>' +
+      '<span><i class="play-key is-line"></i>限制（可拖曳）</span>' +
+      '<span><i class="play-key is-binding"></i>瓶頸（剛好用完）</span>' +
       '<span><i class="play-key is-point"></i>最佳解</span>' +
       '</div>' +
       '</section>'

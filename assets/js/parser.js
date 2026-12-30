@@ -1344,7 +1344,7 @@
     if (!success) {
       /* 讀不懂時不要列出一長串可能是亂抓的名稱，只保留關鍵原因並建議 AI 解析 */
       var noisy = /的單位(?:利潤|成本)，暫以 0 代入|沒有出現在任何限制式中|只找到部分產品的耗用量|沒有對應到任何產品|找不到「.*」的可用量上限/;
-      warnings = ['規則引擎無法從這段文字建立完整的模型。題目若是一般敘述句或比較複雜，建議改用「AI 解析」。'].concat(
+      warnings = ['規則引擎無法從這段文字建立完整的模型。題目若是一般敘述句或比較複雜，建議改用「用 AI 讀題目」。'].concat(
         warnings.filter(function (warning) {
           return !noisy.test(warning);
         }).slice(0, 3)
@@ -1907,7 +1907,7 @@
       /* 規則引擎讀不懂時，不列出可能是亂抓的節點名稱，只說明原因 */
       findings.push({ label: '問題類型', value: NET.TYPES[type].name + '（' + NET.TYPES[type].en + '）' + (typeExplicit ? '' : '（推測）') });
       findings.push({ label: '狀態', value: '規則引擎無法從這段敘述建立網路模型' });
-      warnings.push('規則引擎只認得「每行一條弧線」的寫法（例如「台中廠→新竹倉 8」），並需要「供應：…」「需求：…」兩行；一般敘述句建議改用「AI 解析」。');
+      warnings.push('規則引擎只認得「每行一條弧線」的寫法（例如「台中廠→新竹倉 8」），並需要「供應：…」「需求：…」兩行；一般敘述句建議改用「用 AI 讀題目」。');
       built.compiled.errors.forEach(function (error) {
         warnings.push(error);
       });

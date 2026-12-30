@@ -27,9 +27,9 @@
 
   function statusTag(binding, op) {
     if (binding) {
-      return '<span class="tag tag-binding">緊束（等號成立）</span>';
+      return '<span class="tag tag-binding" title="緊束：等號成立">剛好用完（瓶頸）</span>';
     }
-    return '<span class="tag tag-slack">未緊束' + (op === '>=' ? '（有盈餘）' : '（有餘裕）') + '</span>';
+    return '<span class="tag tag-slack" title="未緊束">' + (op === '>=' ? '超過最低要求' : '還有剩') + '</span>';
   }
 
   /* --------------------------------------------------------------------- */
@@ -205,7 +205,7 @@
   /* 最佳解                                                                */
   /* --------------------------------------------------------------------- */
 
-  function renderSolution(model, result) {
+  function renderSolution(model, result, opts) {
     var info = modelLib.metaOf(model);
     var summary = [
       {
@@ -267,18 +267,6 @@
       })
       .join('');
 
-    var notes = modelLib
-      .interpret(model, result)
-      .map(function (note) {
-        return (
-          '<div class="note">' +
-          '<div class="note-title">' + h(note.title) + '</div>' +
-          '<div class="note-text">' + h(note.text) + '</div>' +
-          '</div>'
-        );
-      })
-      .join('');
-
     var isTransport = model.meta && model.meta.kind === 'transport' && model.meta.grid;
     var isAssignment = model.meta && model.meta.kind === 'assignment' && model.meta.grid;
 
@@ -300,12 +288,76 @@
         '</tr></thead><tbody>' + variableRows + '</tbody></table></div>';
     }
 
+    /* 一句話結論：最好的做法 + 目標值，給沒有數學背景的人先看懂答案 */
+    var unitText = info.variableUnit ? ' ' + info.variableUnit : '';
+    var doItems = result.varInfo
+      .filter(function (variable) {
+        return !variable.value.isZero();
+      })
+      .map(function (variable) {
+        return '<b>' + h(modelLib.variableLabel(model, variable.index)) + '</b> ' + fmtGrouped(variable.value) + h(unitText);
+      });
+    var zeroItems = result.varInfo
+      .filter(function (variable) {
+        return variable.value.isZero();
+      })
+      .map(function (variable) {
+        return h(modelLib.variableLabel(model, variable.index));
+      });
+    var answerCard =
+      '<div class="answer-card">' +
+      '<div class="answer-kicker">' + (result.unproven ? '目前找到最好的做法' : '最好的做法') + '</div>' +
+      '<div class="answer-main">' +
+      (doItems.length ? doItems.join('、') : '全部都是 0') +
+      (doItems.length && zeroItems.length ? '<span class="answer-zero">；' + zeroItems.join('、') + ' 為 0</span>' : '') +
+      '</div>' +
+      '<div class="answer-z">' + h(info.objectiveLabel) + (model.sense === 'max' ? '最多是 ' : '最少是 ') +
+      '<b>' + fmtGrouped(result.z) + '</b>' + (info.objectiveUnit ? ' ' + h(info.objectiveUnit) : '') + '</div>' +
+      '</div>';
+
+    var plainNotes = modelLib
+      .interpret(model, result)
+      .filter(function (note) {
+        return note.kind !== 'objective' && note.title !== '最佳決策組合';
+      })
+      .map(function (note) {
+        return (
+          '<div class="note">' +
+          '<div class="note-title">' + h(note.title) + '</div>' +
+          '<div class="note-text">' + h(note.text) + '</div>' +
+          '</div>'
+        );
+      })
+      .join('');
+
+    var isGrid = isTransport || isAssignment;
+    var detailTable = isGrid ? '' : detailBlock;
+
     return (
       '<div class="view">' +
-      '<div class="view-head">' +
-      '<h3 class="view-title">最佳解</h3>' +
-      '<span class="view-desc">由求解器計算而得的決策組合，以及對應的管理解讀。</span>' +
-      '</div>' +
+      answerCard +
+      (result.unproven
+        ? '<div class="callout is-warn"><div class="callout-title">這可能還不是最好的答案</div>' +
+          '題目太大，電腦在' + (result.timedOut ? '時間' : '搜尋次數') + '上限內停下來了。這是目前找到最好的整數答案，' +
+          '真正的最佳值可能更好；可以加上更多限制縮小範圍後再算一次。</div>'
+        : '') +
+      (result.alternative
+        ? '<div class="callout"><div class="callout-title">不只一種最好的做法</div>' +
+          '還有其他做法能得到一樣的' + h(info.objectiveLabel) +
+          (result.alternativeExample
+            ? '，例如 ' +
+              h(model.varNames.map(function (name, index) {
+                return modelLib.variableLabel(model, index) + ' ' + modelLib.fmt(result.alternativeExample[index]);
+              }).join('、')) +
+              '（' + h(info.objectiveLabel) + '同樣是 ' + fmtGrouped(result.z) + '）'
+            : '') +
+          '。可以依其他考量（例如好不好管理）挑一種。<span class="term-note">數學上稱為「多重最佳解」。</span></div>'
+        : '') +
+      (isGrid ? detailBlock : '') +
+      (opts && opts.graphHTML ? opts.graphHTML : '') +
+      (plainNotes ? '<div class="section-divider">白話解釋</div><div class="notes">' + plainNotes + '</div>' : '') +
+      '<details class="more-details">' +
+      '<summary>看詳細數字與求解方法</summary>' +
       '<div class="summary-grid">' +
       summary
         .map(function (cell) {
@@ -319,33 +371,8 @@
         })
         .join('') +
       '</div>' +
-      detailBlock +
-      (result.unproven
-        ? '<div class="callout is-warn"><div class="callout-title">尚未證明是最佳整數解</div>' +
-          '分支定界在' + (result.timedOut ? '時間上限' : '節點上限') + '內停止，這是目前找到最好的整數解，' +
-          '真正的最佳值可能更好。可以加上更多限制縮小搜尋範圍後再求解。</div>'
-        : '') +
-      (result.alternative
-        ? '<div class="callout"><div class="callout-title">多重最佳解</div>' +
-          (result.alternativeVariables && result.alternativeVariables.length
-            ? '非基變數 ' +
-              h(result.alternativeVariables.map(function (index) {
-                return model.varNames[index];
-              }).join('、')) +
-              ' 的檢定數為 0，'
-            : '') +
-          '存在其他目標值相同的最佳解' +
-          (result.alternativeExample
-            ? '，例如 ' +
-              h(model.varNames.map(function (name, index) {
-                return modelLib.variableLabel(model, index) + ' = ' + modelLib.fmt(result.alternativeExample[index]);
-              }).join('、')) +
-              '（Z 同樣是 ' + fmtGrouped(result.z) + '）'
-            : '') +
-          '；兩組解連線上的每一點也都是最佳解，可依其他管理條件挑選。</div>'
-        : '') +
-      '<div class="section-divider">管理意涵</div>' +
-      '<div class="notes">' + notes + '</div>' +
+      detailTable +
+      '</details>' +
       '</div>'
     );
   }
@@ -386,27 +413,27 @@
     return (
       '<div class="view">' +
       '<div class="view-head">' +
-      '<h3 class="view-title">限制式分析</h3>' +
-      '<span class="view-desc">在最佳解下，每一條限制式用掉多少資源、是否成為瓶頸。</span>' +
+      '<h3 class="view-title">資源用了多少</h3>' +
+      '<span class="view-desc">照最好的做法去做時，每個限制用掉多少、還剩多少。「剛好用完」的就是卡住你的瓶頸。</span>' +
       '</div>' +
       '<div class="summary-grid">' +
-      '<div class="summary-cell"><div class="summary-label">限制式總數</div>' +
+      '<div class="summary-cell"><div class="summary-label">限制總數</div>' +
       '<div class="summary-value">' + model.constraints.length + '</div></div>' +
-      '<div class="summary-cell"><div class="summary-label">緊束（瓶頸）</div>' +
+      '<div class="summary-cell"><div class="summary-label">剛好用完（瓶頸）</div>' +
       '<div class="summary-value">' + bindingCount + ' <span style="font-size:12px;color:var(--ink-3)">條</span></div></div>' +
-      '<div class="summary-cell"><div class="summary-label">仍有餘裕</div>' +
+      '<div class="summary-cell"><div class="summary-label">還有剩</div>' +
       '<div class="summary-value">' + (model.constraints.length - bindingCount) + ' <span style="font-size:12px;color:var(--ink-3)">條</span></div></div>' +
       '</div>' +
       '<div class="table-scroll"><table class="data-table">' +
       '<thead><tr>' +
-      '<th></th><th>限制式</th><th class="num">左側值</th><th class="num">右側值</th>' +
-      '<th class="num">鬆弛／盈餘</th><th>狀態</th><th class="num">影子價格</th>' +
+      '<th></th><th>限制</th><th class="num" title="左側值">用掉</th><th class="num" title="右側值">上限／要求</th>' +
+      '<th class="num" title="鬆弛／盈餘">剩下／超出</th><th>狀態</th><th class="num" title="影子價格">多 1 單位的價值</th>' +
       '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
       '<div class="callout">' +
       '<div class="callout-title">怎麼讀這張表</div>' +
-      '左側值是把最佳解代回限制式得到的用量；<b>鬆弛變數</b>（slack）用於「≤」型限制，代表尚未用完的資源；' +
-      '<b>盈餘變數</b>（surplus）用於「≥」型限制，代表超出最低要求的部分。' +
-      '鬆弛量為 0 者即為緊束限制式，也就是真正的瓶頸。' +
+      '「用掉」是照最好的做法實際用掉的量；「剩下／超出」是離上限還差多少（≤），或比最低要求多出多少（≥）。' +
+      '剩下 0 的就是瓶頸。「多 1 單位的價值」是這個限制放寬 1 單位時，' + h(info.objectiveLabel) + '會變多少。' +
+      '<span class="term-note">課本用語：用掉＝左側值，剩下＝鬆弛變數（slack）、超出＝盈餘變數（surplus），多 1 單位的價值＝影子價格。</span>' +
       (result.integer ? '<br><br>此為整數規劃，限制式以最終分支節點的 LP 鬆弛呈現。' : '') +
       '</div>' +
       '</div>'
@@ -459,7 +486,7 @@
           '<td class="strong">' + h(modelLib.variableLabel(model, variable.index)) + '</td>' +
           '<td class="num">' + fmtGrouped(current) + '</td>' +
           '<td class="num muted">' + (range ? rangeText(low, high, '') : '—') + '</td>' +
-          '<td>' + (variable.basic ? '基變數' : '非基變數') + '</td>' +
+          '<td>' + (variable.basic ? '有做<span class="term-note">（基變數）</span>' : '沒做<span class="term-note">（非基變數）</span>') + '</td>' +
           '</tr>'
         );
       })
@@ -467,28 +494,27 @@
 
     var description = result.integer
       ? '以下數值取自分支定界最後一個節點的 LP（含分支條件），僅供方向性參考；整數問題沒有連續的影子價格與允許範圍。'
-      : '以下是「一次只改一個參數、其他條件不變」的局部敏感度，也是管理者判斷「該往哪裡加資源」的主要依據。';
+      : '數字變了，答案會不會跟著變？下面兩張表告訴你：每個數字可以在多大範圍內變動，而最好的做法維持不變。（課本稱為敏感度分析，一次只改一個數字。）';
 
     return (
       '<div class="view">' +
       '<div class="view-head">' +
-      '<h3 class="view-title">敏感度分析</h3>' +
+      '<h3 class="view-title">如果數字改變</h3>' +
       '<span class="view-desc">' + h(description) + '</span>' +
       '</div>' +
-      '<div class="section-divider">影子價格與右端允許範圍</div>' +
+      '<div class="section-divider">限制多 1 單位值多少（影子價格）</div>' +
       '<div class="table-scroll"><table class="data-table">' +
-      '<thead><tr><th>限制式</th><th class="num">影子價格</th><th class="num">右端允許範圍</th><th>狀態</th></tr></thead>' +
+      '<thead><tr><th>限制</th><th class="num" title="影子價格">多 1 單位的價值</th><th class="num" title="右端允許範圍">上限可以在這範圍內變</th><th>狀態</th></tr></thead>' +
       '<tbody>' + shadowRows + '</tbody></table></div>' +
       '<p style="font-size:12.5px;color:var(--ink-3);margin-top:8px">' +
-      '影子價格＝右端常數每增加 1 單位時，' + h(info.objectiveLabel) + '的變化量。允許範圍表示在這段區間內，' +
-      '影子價格維持不變（基變數組合不變）。</p>' +
-      '<div class="section-divider">目標係數允許範圍</div>' +
+      '例：人力的價值是 10，表示多 1 小時人力，' + h(info.objectiveLabel) + '會多 10；只要人力上限還在右邊的範圍內，這個價值都成立。</p>' +
+      '<div class="section-divider">每單位的利潤／成本可以變多少（目標係數範圍）</div>' +
       '<div class="table-scroll"><table class="data-table">' +
-      '<thead><tr><th>變數</th><th class="num">目前係數</th><th class="num">允許範圍</th><th>在最佳解的狀態</th></tr></thead>' +
+      '<thead><tr><th>項目</th><th class="num">目前每單位</th><th class="num" title="目標係數允許範圍">在這範圍內做法不變</th><th>在答案中</th></tr></thead>' +
       '<tbody>' + objectiveRows + '</tbody></table></div>' +
       '<p style="font-size:12.5px;color:var(--ink-3);margin-top:8px">' +
-      '目標係數在此區間內變動時，最佳解的變數組合不變（目標值會改變）。' +
-      '非基變數的上限值即為「要改善到多少才會進入最佳解」的門檻。</p>' +
+      '每單位的利潤／成本只要在這個範圍內，最好的做法就不用改（總金額會跟著變）。' +
+      '「沒做」的項目，範圍的上限就是「至少要改善到多少才值得做」。</p>' +
       '<div class="callout">' +
       '<div class="callout-title">管理上的用法</div>' +
       '影子價格可視為資源的<b>邊際價值</b>：若某資源的影子價格高於取得成本，就值得追加；' +
