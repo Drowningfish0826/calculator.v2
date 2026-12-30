@@ -133,6 +133,15 @@
     var fromHash = readHashModel();
     var stored = fromHash || readStoredModel();
     state.model = stored || LPC.examples[1].build();
+    /* 分享連結直接看模型；否則回到上次用的分頁，第一次打開則從最簡單的「貼上題目」開始 */
+    var savedMode = null;
+    try {
+      savedMode = localStorage.getItem('lpc.mode');
+    } catch (error) {
+      savedMode = null;
+    }
+    var knownModes = ['text', 'model', 'library', 'goal', 'network'];
+    state.mode = fromHash ? 'model' : knownModes.indexOf(savedMode) >= 0 ? savedMode : 'text';
     if (fromHash) {
       state.source = { kind: 'link', label: '由分享連結載入的模型' };
     }
@@ -141,7 +150,7 @@
     renderSourceBanner();
     bindEvents();
     solveNow();
-    renderModeChrome();
+    switchMode(state.mode);
   }
 
   function readHashModel() {
@@ -432,22 +441,13 @@
     if (state.result.status === 'optimal' && state.result.unproven) {
       setStatus('找到整數解（達到搜尋上限，未證明最佳）', 'is-warn');
     } else if (state.result.status === 'optimal') {
-      var parts = ['已求得最佳解'];
-      if (state.result.integer) {
-        parts.push('分支定界 ' + (state.result.nodes || 0) + ' 節點');
-      } else if ((state.result.iterations || []).length) {
-        parts.push(state.result.iterations.length + ' 張單純形表');
-      } else {
-        parts.push('單純形法（未保留逐表過程）');
-      }
-      parts.push('精確運算 ' + state.lastSolveMs + ' ms');
-      setStatus(parts.join(' · '));
+      setStatus('已算出最佳解（' + state.lastSolveMs + ' ms）');
     } else if (state.result.status === 'infeasible') {
-      setStatus('無可行解', 'is-error');
+      setStatus('這些限制不可能同時做到', 'is-error');
     } else if (state.result.status === 'unbounded') {
-      setStatus('無界解', 'is-warn');
+      setStatus('可以無限多，題目可能少了限制', 'is-warn');
     } else if (state.result.status === 'empty-model') {
-      setStatus('模型尚未完成', 'is-warn');
+      setStatus('還有數字沒填完', 'is-warn');
     } else {
       setStatus('求解失敗', 'is-error');
     }
@@ -547,7 +547,7 @@
       verdictValue.textContent = '無可行解';
       verdictValue.classList.add('is-error');
       verdictSub.innerHTML =
-        '<span class="kv"><span class="k">原因</span><span class="v">限制式彼此衝突</span></span>';
+        '<span class="kv"><span class="k">原因</span><span class="v">這些限制不可能同時做到，請檢查數字或 ≤／≥ 有沒有填反</span></span>';
       return;
     }
 
@@ -556,7 +556,7 @@
       verdictValue.textContent = '無界解';
       verdictValue.classList.add('is-error');
       verdictSub.innerHTML =
-        '<span class="kv"><span class="k">原因</span><span class="v">目標函數可無限改善</span></span>';
+        '<span class="kv"><span class="k">原因</span><span class="v">答案可以無限大（或無限小），題目可能少了某個上限</span></span>';
       return;
     }
 
@@ -600,7 +600,7 @@
 
     if (state.activeView === 'solution') {
       var showPlay = LPC.graphPlay && LPC.graphPlay.canShow(state.model, result);
-      body.innerHTML = (showPlay ? LPC.graphPlay.html() : '') + views.renderSolution(state.model, result);
+      body.innerHTML = views.renderSolution(state.model, result, { graphHTML: showPlay ? LPC.graphPlay.html() : '' });
       if (showPlay) {
         LPC.graphPlay.bind(qs('#graph-play'), {
           model: state.model,
@@ -700,11 +700,31 @@
   /* 模式切換                                                              */
   /* --------------------------------------------------------------------- */
 
+  var MORE_MODES = { library: '範本庫', goal: '目標規劃', network: '網路模型' };
+
+  function setMoreMenu(open) {
+    var toggle = qs('#mode-more-toggle');
+    var menu = qs('#mode-more-menu');
+    if (!toggle || !menu) {
+      return;
+    }
+    menu.hidden = !open;
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
   function renderModeChrome() {
     qsa('.mode-switch [data-mode]').forEach(function (button) {
       var active = button.getAttribute('data-mode') === state.mode;
       button.setAttribute('aria-selected', active ? 'true' : 'false');
     });
+    /* 「更多題型」選單：選到其中一個時，按鈕顯示它的名稱並標成目前分頁 */
+    var moreToggle = qs('#mode-more-toggle');
+    if (moreToggle) {
+      var inMore = Object.prototype.hasOwnProperty.call(MORE_MODES, state.mode);
+      moreToggle.classList.toggle('is-current', inMore);
+      qs('#mode-more-label').textContent = inMore ? MORE_MODES[state.mode] : '更多題型';
+    }
+    setMoreMenu(false);
     qsa('.panel').forEach(function (panel) {
       var id = panel.id.replace('panel-', '');
       var active = id === state.mode;
@@ -740,6 +760,11 @@
 
   function switchMode(mode) {
     state.mode = mode;
+    try {
+      localStorage.setItem('lpc.mode', mode);
+    } catch (error) {
+      /* 忽略 */
+    }
     renderModeChrome();
     if (mode === 'library') {
       renderLibrary();
@@ -765,7 +790,7 @@
     solveNow();
     switchMode('model');
     activateView('solution');
-    toast('已套用到自訂模型');
+    toast('已算出答案，可在「自己填數字」修改數字');
   }
 
   /* --------------------------------------------------------------------- */
@@ -778,6 +803,24 @@
         switchMode(button.getAttribute('data-mode'));
       });
     });
+    var moreToggle = qs('#mode-more-toggle');
+    if (moreToggle) {
+      moreToggle.addEventListener('click', function (event) {
+        event.stopPropagation();
+        setMoreMenu(qs('#mode-more-menu').hidden);
+      });
+      document.addEventListener('click', function (event) {
+        if (!event.target.closest('.mode-more')) {
+          setMoreMenu(false);
+        }
+      });
+      document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape' && !qs('#mode-more-menu').hidden) {
+          setMoreMenu(false);
+          moreToggle.focus();
+        }
+      });
+    }
 
     qsa('[data-sense]').forEach(function (button) {
       button.addEventListener('click', function () {
@@ -1861,16 +1904,16 @@
     }
     if (state.nlAiBusy) {
       button.disabled = true;
-      button.textContent = 'AI 解析中…';
+      button.textContent = 'AI 讀題目中…';
       status.textContent = '正在等待 ' + LPC.ai.PROVIDERS[LPC.ai.getSettings().provider].name + ' 回應（約 5～20 秒）';
       return;
     }
     button.disabled = false;
-    button.textContent = 'AI 解析';
+    button.textContent = '用 AI 讀題目';
     var settings = LPC.ai.getSettings();
     status.textContent = LPC.ai.isConfigured()
       ? 'AI 已設定：' + LPC.ai.PROVIDERS[settings.provider].name + ' · ' + settings.model + '（金鑰 ' + LPC.ai.maskKey(settings.key) + '）'
-      : '解析結果可再回到「自訂模型」手動調整';
+      : '讀不懂時可以改用 AI，或改到「自己填數字」';
   }
 
   function runAiParse() {
@@ -2051,7 +2094,7 @@
     state.nlShown = 'ai';
     message.status = 'applied';
     renderNlResult();
-    toast('已套用 AI 的修改，核對後按「套用到模型並求解」');
+    toast('已套用 AI 的修改，核對後按「算出答案」');
   }
 
   function bindNlChat() {
@@ -2127,7 +2170,7 @@
     } else if (rules && !aiResult && !state.nlAiBusy && rules.mode !== 'shorthand' && rules.mode !== 'algebraic' && (rules.confidence || 0) < 0.8) {
       parts.push(
         '<div class="callout ai-hint"><div class="callout-title">規則引擎沒什麼把握</div>' +
-        '這類題目可以試試「AI 解析」，由 AI 讀懂題目後再交給本機求解器計算（Google Gemini 有免費額度）。' +
+        '這類題目可以試試「用 AI 讀題目」，由 AI 讀懂題目後再交給本機求解器計算（Google Gemini 有免費額度）。' +
         '<div class="step-actions"><button type="button" class="btn btn-outline btn-small" data-nl-ai-run>' +
         (LPC.ai.isConfigured() ? '改用 AI 解析' : '設定 AI 解析') + '</button></div></div>'
       );
@@ -2148,7 +2191,7 @@
         empty.hidden = false;
       }
       if (title) {
-        title.textContent = state.nlAiBusy ? 'AI 解析中…' : '尚未解析';
+        title.textContent = state.nlAiBusy ? 'AI 讀題目中…' : '還沒有題目';
       }
       qs('#nl-confidence').innerHTML = '';
       if (state.nlAiBusy) {
@@ -2167,15 +2210,15 @@
     var result = state.nlResult;
     if (title) {
       title.textContent = !result.model
-        ? '無法建立模型'
+        ? '這題讀不懂'
         : result.mode === 'network'
-        ? '網路模型 · ' + result.model.varNames.length + ' 個變數'
-        : (result.model.sense === 'max' ? '最大化' : '最小化') + ' · ' + result.model.varNames.length + ' 個變數 · ' +
-          result.model.constraints.length + ' 條限制式';
+        ? '讀好了：路線／流量題'
+        : '讀好了：要算' + (result.model.sense === 'max' ? '最多' : '最少') + '，' + result.model.varNames.length + ' 個項目、' +
+          result.model.constraints.length + ' 個限制';
     }
     var confidence = Math.round((result.confidence || 0) * 100);
     qs('#nl-confidence').innerHTML =
-      '<span class="confidence-bar"><span>解析信心度 ' + confidence + '%</span>' +
+      '<span class="confidence-bar"><span>讀題把握度 ' + confidence + '%</span>' +
       '<span class="confidence-track"><span class="confidence-fill' +
       (confidence < 70 ? ' is-low' : '') + '" style="width:' + confidence + '%"></span></span></span>';
 
@@ -2209,18 +2252,28 @@
         escapeHTML(JSON.stringify(result.raw, null, 2)) + '</pre></details>'
       : '';
 
+    /* 新手最需要的是下一步：把「算出答案」放在最上面，讀到的內容放在下面讓人核對 */
+    var primaryActions = result.model
+      ? '<div class="nl-go">' +
+        (result.network
+          ? '<button type="button" class="btn btn-primary btn-large" id="nl-open-network">算出答案（含網路圖）</button>'
+          : '') +
+        '<button type="button" class="btn ' + (result.network ? 'btn-outline' : 'btn-primary btn-large') + '" id="nl-apply">' +
+        (result.network ? '送到「自己填數字」' : '算出答案') + '</button>' +
+        '<span class="nl-go-note">先對一下下面讀到的數字；讀錯的地方，算完後可以在「自己填數字」修改。</span>' +
+        '</div>'
+      : '';
+
     qs('#nl-result').innerHTML =
       renderNlCompare() +
+      primaryActions +
+      '<div class="section-divider">系統讀到的內容</div>' +
       '<div class="parse-findings">' + findings + '</div>' +
       warnings +
       rawAI +
       preview +
       (result.model
         ? '<div class="step-actions" style="margin-top:16px">' +
-          (result.network
-            ? '<button type="button" class="btn btn-primary" id="nl-open-network">在「網路模型」分頁開啟（含網路圖）</button>'
-            : '') +
-          '<button type="button" class="btn ' + (result.network ? 'btn-outline' : 'btn-primary') + '" id="nl-apply">套用到模型並求解</button>' +
           '<button type="button" class="btn btn-quiet" id="nl-copy">複製模型文字</button>' +
           '</div>' +
           '<p style="font-size:12px;color:var(--ink-3);margin-top:8px">' +
@@ -2262,13 +2315,21 @@
     if (applyButton) {
       applyButton.addEventListener('click', function () {
         state.model = result.model;
-        state.source = { kind: 'text', label: result.mode === 'ai' ? '文字建模（AI 解析）' : '文字建模解析結果' };
+        state.source = { kind: 'text', label: result.mode === 'ai' ? '由貼上的題目建立（AI 讀題）' : '由貼上的題目建立' };
         renderInputs();
         renderSourceBanner();
         solveNow();
         switchMode('model');
         activateView('solution');
-        toast('已套用解析結果');
+        var resultPane = qs('.pane-result');
+        if (resultPane) {
+          resultPane.scrollTop = 0;
+          /* 手機上左右兩欄會上下排，直接捲到答案 */
+          if (window.matchMedia && window.matchMedia('(max-width: 900px)').matches && resultPane.scrollIntoView) {
+            resultPane.scrollIntoView({ block: 'start' });
+          }
+        }
+        toast('答案算好了');
       });
     }
     var copyButton = qs('#nl-copy');

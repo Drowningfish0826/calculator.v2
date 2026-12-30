@@ -236,10 +236,10 @@
       '</div></section>' +
       '<section class="step step-last">' +
       '<header class="step-head"><span class="step-index">04</span><h2 class="step-title">自動建立的線性規劃</h2>' +
-      '<span class="step-hint">可套用到「自訂模型」看敏感度分析</span></header>' +
+      '<span class="step-hint">可送到「自己填數字」看更多分析</span></header>' +
       '<div class="model-sheet"><div id="net-model-preview" aria-live="polite"></div>' +
       '<div class="model-sheet-actions">' +
-      '<button type="button" class="btn btn-primary btn-small" data-n-apply>套用到自訂模型</button>' +
+      '<button type="button" class="btn btn-primary btn-small" data-n-apply>送到「自己填數字」</button>' +
       '<button type="button" class="btn btn-quiet btn-small" data-n-copy>複製模型文字</button>' +
       '<button type="button" class="btn btn-quiet btn-small" data-n-reset>清空重填</button>' +
       '</div></div></section>';
@@ -855,7 +855,7 @@
       '<div class="view"><div class="view-head"><h3 class="view-title">完整線性規劃模型</h3>' +
       '<span class="view-desc">' + result.model.varNames.length + ' 個變數、' + result.model.constraints.length + ' 條限制式</span></div>' +
       '<div class="model-sheet"><div class="mathblock goal-model-big">' + modelLib.modelHTML(result.model) + '</div>' +
-      '<div class="model-sheet-actions"><button type="button" class="btn btn-primary btn-small" data-n-apply>套用到自訂模型（看敏感度分析）</button>' +
+      '<div class="model-sheet-actions"><button type="button" class="btn btn-primary btn-small" data-n-apply>送到「自己填數字」（看更多分析）</button>' +
       '<button type="button" class="btn btn-quiet btn-small" data-n-copy>複製模型文字</button></div></div></div>'
     );
   }

@@ -3408,8 +3408,9 @@ body.mode-text .mobile-bar {
 /* ═══════════════════════════════════════════════════════════════════════
  * 精簡畫面：說明文字預設隱藏，按上方「說明」才顯示
  * ═══════════════════════════════════════════════════════════════════════ */
-body:not(.show-tips) .step-hint,
-body:not(.show-tips) .view-desc,
+/* 「自己填數字」「貼上題目」與答案頁的提示是白話說明，一律顯示；其他分頁的提示由「說明」開關控制 */
+body:not(.show-tips) .panel:not(#panel-model):not(#panel-text) .step-hint,
+body:not(.show-tips) .view-desc:not(#result-body .view-desc),
 body:not(.show-tips) .tip {
   display: none;
 }
@@ -3918,4 +3919,275 @@ body:not(.show-tips) .tip {
 .play .integer-point,
 .play .graph-svg text {
   pointer-events: none;
+}
+
+
+/* ═══════════════ 新手友善介面 ═══════════════ */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.btn-large {
+  padding: 11px 28px;
+  font-size: 15px;
+}
+
+.step-hint-always {
+  font-size: 12.5px;
+  color: var(--ink-3);
+  flex-basis: 100%;
+  margin-top: -4px;
+}
+
+#panel-model .step-hint,
+#panel-text .step-hint {
+  font-size: 12.5px;
+}
+
+/* 「更多題型」選單 */
+.mode-more {
+  position: relative;
+  display: flex;
+}
+
+.mode-switch .mode-more-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mode-more-caret {
+  font-size: 10px;
+  opacity: 0.7;
+}
+
+.mode-switch .mode-more-toggle.is-current {
+  background: var(--panel);
+  color: var(--pruss);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.07);
+  font-weight: 500;
+}
+
+.mode-more-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 60;
+  min-width: 290px;
+  display: grid;
+  gap: 2px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14);
+}
+
+.mode-more-menu[hidden] {
+  display: none;
+}
+
+.mode-switch .mode-more-menu button {
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  white-space: normal;
+  padding: 9px 12px;
+  border-radius: var(--radius);
+}
+
+.mode-switch .mode-more-menu button[aria-selected='true'] {
+  background: var(--pruss-soft);
+  box-shadow: none;
+}
+
+.mode-more-name {
+  font-size: 14px;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.mode-more-desc {
+  font-size: 12px;
+  color: var(--ink-3);
+  letter-spacing: 0;
+}
+
+/* 「完整數學式」預設收起來 */
+.step-collapsible > summary {
+  cursor: pointer;
+  list-style: none;
+  margin-bottom: 0;
+}
+
+.step-collapsible > summary::-webkit-details-marker {
+  display: none;
+}
+
+.step-collapsible > summary::after {
+  content: '展開 ▾';
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--pruss);
+}
+
+.step-collapsible[open] > summary {
+  margin-bottom: 16px;
+}
+
+.step-collapsible[open] > summary::after {
+  content: '收起 ▴';
+}
+
+/* 範例按鈕：常用的露出，其他收進「其他寫法」 */
+.sample-more {
+  display: contents;
+}
+
+.sample-more > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.sample-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.chip-quiet {
+  border-style: dashed;
+  color: var(--ink-3);
+}
+
+.sample-more-list {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-left: 2px;
+}
+
+/* 文字建模右側的三步驟 */
+.nl-empty-big {
+  counter-reset: none;
+  font-size: 15px;
+  gap: 16px;
+}
+
+.nl-empty-big li b {
+  display: block;
+  font-size: 16px;
+  margin-bottom: 2px;
+}
+
+.nl-empty-big li span {
+  color: var(--ink-2);
+}
+
+.nl-go {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 16px 18px;
+  margin: 4px 0 8px;
+  background: var(--pruss-soft);
+  border-radius: var(--radius-lg);
+}
+
+.nl-go-note {
+  flex: 1 1 220px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+/* 答案頁最上方的一句話結論 */
+.answer-card {
+  padding: 18px 22px 16px;
+  margin-bottom: 18px;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-left: 4px solid var(--pruss);
+  border-radius: var(--radius-lg);
+}
+
+.answer-kicker {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: var(--ink-3);
+  margin-bottom: 6px;
+}
+
+.answer-main {
+  font-family: var(--font-serif);
+  font-size: 21px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.answer-main b {
+  font-weight: 600;
+}
+
+.answer-zero {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  color: var(--ink-3);
+}
+
+.answer-z {
+  margin-top: 8px;
+  font-size: 15px;
+  color: var(--ink-2);
+}
+
+.answer-z b {
+  font-size: 19px;
+  color: var(--pruss);
+  font-weight: 600;
+}
+
+.more-details {
+  margin-top: 22px;
+  border-top: 1px solid var(--rule);
+  padding-top: 12px;
+}
+
+.more-details > summary {
+  cursor: pointer;
+  font-size: 13.5px;
+  color: var(--pruss);
+  padding: 4px 0;
+}
+
+.more-details[open] > summary {
+  margin-bottom: 12px;
+}
+
+.term-note {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.data-table .term-note {
+  display: inline;
+  margin: 0;
+}
+
+@media (max-width: 720px) {
+  .mode-more-menu {
+    left: auto;
+    right: 0;
+  }
+
+  .answer-main {
+    font-size: 18px;
+  }
 }

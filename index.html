@@ -27,15 +27,25 @@
   </div>
 
   <nav class="mode-switch" role="tablist" aria-label="建模方式">
-    <button type="button" role="tab" id="tab-model" aria-controls="panel-model" aria-selected="true" data-mode="model">自訂模型</button>
-    <button type="button" role="tab" id="tab-library" aria-controls="panel-library" aria-selected="false" data-mode="library">範本庫</button>
-    <button type="button" role="tab" id="tab-text" aria-controls="panel-text" aria-selected="false" data-mode="text">文字建模</button>
-    <button type="button" role="tab" id="tab-goal" aria-controls="panel-goal" aria-selected="false" data-mode="goal">目標規劃</button>
-    <button type="button" role="tab" id="tab-network" aria-controls="panel-network" aria-selected="false" data-mode="network">網路模型</button>
+    <button type="button" role="tab" id="tab-text" aria-controls="panel-text" aria-selected="false" data-mode="text">貼上題目</button>
+    <button type="button" role="tab" id="tab-model" aria-controls="panel-model" aria-selected="true" data-mode="model">自己填數字</button>
+    <div class="mode-more">
+      <button type="button" class="mode-more-toggle" id="mode-more-toggle" aria-haspopup="true" aria-expanded="false" aria-controls="mode-more-menu">
+        <span id="mode-more-label">更多題型</span><span class="mode-more-caret" aria-hidden="true">▾</span>
+      </button>
+      <div class="mode-more-menu" id="mode-more-menu" hidden>
+        <button type="button" role="tab" id="tab-library" aria-controls="panel-library" aria-selected="false" data-mode="library">
+          <span class="mode-more-name">範本庫</span><span class="mode-more-desc">運輸、指派、配方等常見題型，填表就好</span></button>
+        <button type="button" role="tab" id="tab-goal" aria-controls="panel-goal" aria-selected="false" data-mode="goal">
+          <span class="mode-more-name">目標規劃</span><span class="mode-more-desc">同時有好幾個目標，要排優先順序</span></button>
+        <button type="button" role="tab" id="tab-network" aria-controls="panel-network" aria-selected="false" data-mode="network">
+          <span class="mode-more-name">網路模型</span><span class="mode-more-desc">最短路線、最大流量、運送路線</span></button>
+      </div>
+    </div>
   </nav>
 
   <div class="topbar-actions">
-    <button type="button" class="btn btn-quiet" id="btn-examples" aria-haspopup="dialog">例題</button>
+    <button type="button" class="btn btn-quiet" id="btn-examples" aria-haspopup="dialog">範例題</button>
     <button type="button" class="btn btn-quiet" id="btn-share" aria-haspopup="dialog">分享</button>
     <button type="button" class="btn btn-quiet" id="btn-export" aria-haspopup="dialog">匯出</button>
     <button type="button" class="btn btn-quiet btn-tips" id="btn-tips" aria-pressed="false" title="顯示或隱藏各區塊的說明文字">說明</button>
@@ -65,17 +75,17 @@
       <section class="step" id="model-settings">
         <header class="step-head">
           <span class="step-index">01</span>
-          <h2 class="step-title">問題設定</h2>
-          <span class="step-hint">先決定要極大化還是極小化</span>
+          <h2 class="step-title">你想要什麼？</h2>
+          <span class="step-hint">賺錢類選「越多越好」，花費類選「越少越好」</span>
         </header>
         <div class="field-group">
           <div class="segmented" role="radiogroup" aria-label="問題類型">
-            <button type="button" role="radio" aria-checked="true" data-sense="max" class="is-active">最大化　max</button>
-            <button type="button" role="radio" aria-checked="false" data-sense="min">最小化　min</button>
+            <button type="button" role="radio" aria-checked="true" data-sense="max" class="is-active">越多越好（最大化）</button>
+            <button type="button" role="radio" aria-checked="false" data-sense="min">越少越好（最小化）</button>
           </div>
           <div class="field-row">
             <label class="field">
-              <span class="field-label">目標名稱</span>
+              <span class="field-label">要算的是什麼（例如總利潤、總成本）</span>
               <input type="text" id="objective-label" class="input" placeholder="總利潤" autocomplete="off">
             </label>
             <label class="field field-narrow">
@@ -89,13 +99,13 @@
       <section class="step">
         <header class="step-head">
           <span class="step-index">02</span>
-          <h2 class="step-title">決策變數</h2>
-          <span class="step-hint">手動建模最多 10 個，可分別設為整數或 0-1</span>
+          <h2 class="step-title">要決定哪些數量？</h2>
+          <span class="step-hint">例如「桌子要做幾張」「椅子要做幾張」，各取一個名稱</span>
         </header>
         <div class="field-group">
           <div class="var-toolbar">
             <div class="stepper">
-              <span class="field-label">變數個數</span>
+              <span class="field-label">項目數</span>
               <div class="stepper-control">
                 <button type="button" class="stepper-button" id="var-minus" aria-label="減少一個變數">−</button>
                 <output id="var-count" class="stepper-value" aria-live="polite">2</output>
@@ -104,17 +114,17 @@
             </div>
             <label class="check">
               <input type="checkbox" id="nonneg" checked>
-              <span>套用非負限制 x<sub>i</sub> ≥ 0</span>
+              <span>數量不能是負的（x<sub>i</sub> ≥ 0）</span>
             </label>
           </div>
           <div class="var-table-wrap">
             <table class="var-table">
               <thead>
                 <tr>
-                  <th scope="col">變數</th>
+                  <th scope="col">代號</th>
                   <th scope="col">名稱</th>
-                  <th scope="col">整數</th>
-                  <th scope="col">0-1</th>
+                  <th scope="col" title="整數變數">只能整數</th>
+                  <th scope="col" title="0-1 變數：只能是 0（不做）或 1（做）">做或不做</th>
                 </tr>
               </thead>
               <tbody id="var-body"></tbody>
@@ -126,8 +136,8 @@
       <section class="step">
         <header class="step-head">
           <span class="step-index">03</span>
-          <h2 class="step-title">目標函數</h2>
-          <span class="step-hint">輸入各變數的單位貢獻</span>
+          <h2 class="step-title">每一單位能帶來多少？</h2>
+          <span class="step-hint">例如每張桌子賺 50 元就填 50（數學上稱為目標函數）</span>
         </header>
         <div class="field-group">
           <div class="coef-grid" id="objective-inputs"></div>
@@ -138,24 +148,24 @@
       <section class="step">
         <header class="step-head">
           <span class="step-index">04</span>
-          <h2 class="step-title">限制式</h2>
-          <span class="step-hint">係數、關係符號與右端值</span>
+          <h2 class="step-title">有哪些限制？</h2>
+          <span class="step-hint">例如「人力最多 120 小時」：填每項用多少、選 ≤，右邊填 120</span>
         </header>
         <div class="field-group">
           <div id="constraint-list" class="constraint-list"></div>
           <div class="step-actions">
-            <button type="button" class="btn btn-outline" id="add-constraint">＋ 新增限制式</button>
+            <button type="button" class="btn btn-outline" id="add-constraint">＋ 新增一個限制</button>
             <button type="button" class="btn btn-quiet" id="clear-constraints">清除全部</button>
           </div>
         </div>
       </section>
 
-      <section class="step step-last">
-        <header class="step-head">
+      <details class="step step-last step-collapsible">
+        <summary class="step-head">
           <span class="step-index">05</span>
-          <h2 class="step-title">模型預覽</h2>
-          <span class="step-hint">系統自動排版</span>
-        </header>
+          <h2 class="step-title">完整數學式</h2>
+          <span class="step-hint-always">點開查看、複製或下載</span>
+        </summary>
         <div class="model-sheet">
           <div id="model-preview" class="mathblock" aria-live="polite"></div>
           <div class="model-sheet-actions">
@@ -163,7 +173,7 @@
             <button type="button" class="btn btn-quiet btn-small" id="download-json">下載 JSON</button>
           </div>
         </div>
-      </section>
+      </details>
     </div>
 
     <!-- 模式二：範本庫 -->
@@ -195,35 +205,40 @@
       <section class="step">
         <header class="step-head">
           <span class="step-index">01</span>
-          <h2 class="step-title">用一段話描述問題</h2>
-          <span class="step-hint">離線規則引擎會抽取產品、利潤、資源與上限</span>
+          <h2 class="step-title">把題目貼在這裡</h2>
+          <span class="step-hint-always">直接貼課本或作業的題目，系統會幫你整理成數學模型並算出答案</span>
         </header>
         <div class="field-group">
           <label class="field">
-            <span class="field-label">問題描述</span>
-            <textarea id="nl-input" class="input textarea" rows="7" spellcheck="false"
+            <span class="field-label sr-only">題目</span>
+            <textarea id="nl-input" class="input textarea" rows="8" spellcheck="false"
               placeholder="例如：某工廠生產 A、B 兩種產品。每單位 A 的利潤為 30 元，每單位 B 的利潤為 50 元……"></textarea>
           </label>
           <div class="sample-row">
-            <span class="field-label">範例文字</span>
-            <button type="button" class="chip" data-sample="production">生產組合</button>
-            <button type="button" class="chip" data-sample="diet">飼料配方</button>
-            <button type="button" class="chip" data-sample="algebraic">數學式</button>
-            <button type="button" class="chip" data-sample="shorthand">速記格式</button>
-            <button type="button" class="chip" data-sample="shortest">最短路徑</button>
-            <button type="button" class="chip" data-sample="maxflow">最大流量</button>
-            <button type="button" class="chip" data-sample="transship">轉運問題</button>
+            <span class="field-label">沒有題目？試試看</span>
+            <button type="button" class="chip" data-sample="production">工廠賺最多</button>
+            <button type="button" class="chip" data-sample="diet">飼料花最少</button>
+            <button type="button" class="chip" data-sample="shortest">找最短路線</button>
+            <details class="sample-more">
+              <summary class="chip chip-quiet">其他寫法</summary>
+              <div class="sample-more-list">
+                <button type="button" class="chip" data-sample="algebraic">數學式（max z = …）</button>
+                <button type="button" class="chip" data-sample="shorthand">速記格式</button>
+                <button type="button" class="chip" data-sample="maxflow">最大流量</button>
+                <button type="button" class="chip" data-sample="transship">轉運問題</button>
+              </div>
+            </details>
           </div>
           <div class="field-row nl-actions">
-            <button type="button" class="btn btn-primary" id="nl-parse">解析並建立模型</button>
-            <button type="button" class="btn btn-outline" id="nl-ai">AI 解析</button>
+            <button type="button" class="btn btn-primary btn-large" id="nl-parse">讀取題目</button>
+            <button type="button" class="btn btn-outline" id="nl-ai" title="把題目送到你設定的 AI 服務整理（需要 API 金鑰）">用 AI 讀題目</button>
             <button type="button" class="btn btn-quiet" id="nl-ai-toggle" aria-expanded="false" aria-controls="nl-ai-settings">AI 設定</button>
-            <span class="field-note" id="nl-ai-status">解析結果可再回到「自訂模型」手動調整</span>
+            <span class="field-note" id="nl-ai-status">讀不懂時可以改用 AI，或改到「自己填數字」</span>
           </div>
           <div class="ai-settings" id="nl-ai-settings" hidden>
             <div class="ai-settings-title">AI 解析設定（選用）</div>
             <p class="ai-settings-note">
-              「解析並建立模型」使用離線規則引擎，不需要網路。「AI 解析」會把題目文字送到你選的 AI 服務轉成模型，
+              「讀取題目」使用離線規則引擎，不需要網路。「用 AI 讀題目」會把題目文字送到你選的 AI 服務轉成模型，
               再由本機的精確求解器計算，需要你自己的 API 金鑰。
             </p>
             <div class="field-row">
@@ -265,7 +280,7 @@
       <div class="verdict-side">
         <div class="solve-status" id="solve-status" aria-live="polite"></div>
         <div class="verdict-actions">
-          <button type="button" class="btn btn-primary" id="btn-solve">求解</button>
+          <button type="button" class="btn btn-primary" id="btn-solve">重新計算</button>
           <label class="check check-compact">
             <input type="checkbox" id="auto-solve" checked>
             <span>即時求解</span>
@@ -275,12 +290,12 @@
     </div>
 
     <div class="result-tabs" role="tablist" aria-label="結果檢視">
-      <button type="button" role="tab" aria-selected="true" data-view="solution" class="is-active">最佳解</button>
-      <button type="button" role="tab" aria-selected="false" data-view="constraints">限制分析</button>
-      <button type="button" role="tab" aria-selected="false" data-view="sensitivity">敏感度</button>
-      <button type="button" role="tab" aria-selected="false" data-view="graph">圖形</button>
-      <button type="button" role="tab" aria-selected="false" data-view="simplex">單純形法</button>
-      <button type="button" role="tab" aria-selected="false" data-view="integer" id="tab-integer" hidden>整數規劃</button>
+      <button type="button" role="tab" aria-selected="true" data-view="solution" class="is-active" title="最佳解">答案</button>
+      <button type="button" role="tab" aria-selected="false" data-view="constraints" title="限制分析">資源用了多少</button>
+      <button type="button" role="tab" aria-selected="false" data-view="sensitivity" title="敏感度分析">如果數字改變</button>
+      <button type="button" role="tab" aria-selected="false" data-view="graph" title="圖形分析">圖</button>
+      <button type="button" role="tab" aria-selected="false" data-view="simplex" title="單純形法">計算過程</button>
+      <button type="button" role="tab" aria-selected="false" data-view="integer" id="tab-integer" hidden title="整數規劃（分支定界）">整數搜尋過程</button>
     </div>
 
     <div class="result-body" id="result-body" role="tabpanel" tabindex="-1" aria-live="polite"></div>
@@ -312,21 +327,19 @@
     <div class="goal-result nl-pane" id="nl-pane" hidden>
       <div class="result-head nl-pane-head">
         <div class="verdict">
-          <div class="verdict-label">文字建模</div>
-          <div class="verdict-value nl-pane-title" id="nl-pane-title">尚未解析</div>
+          <div class="verdict-label">貼上題目</div>
+          <div class="verdict-value nl-pane-title" id="nl-pane-title">還沒有題目</div>
           <div class="verdict-sub" id="nl-confidence"></div>
         </div>
       </div>
       <div class="result-body" id="nl-pane-body" tabindex="-1" aria-live="polite">
         <div class="nl-empty" id="nl-empty">
-          <h3 class="nl-empty-title">這裡會顯示解析結果</h3>
-          <ol class="nl-empty-steps">
-            <li><b>輸入題目</b>：在左邊貼上題目文字，或點一個「範例文字」。</li>
-            <li><b>解析</b>：按「解析並建立模型」（離線、免費）。規則引擎沒把握時，可再按「AI 解析」。</li>
-            <li><b>檢查</b>：核對這裡列出的目標係數與每條限制式，數字不對可以之後在表單修改。</li>
-            <li><b>套用並求解</b>：按「套用到模型並求解」，會切到「自訂模型」分頁，顯示最佳解、敏感度分析與圖形。</li>
+          <h3 class="nl-empty-title">三個步驟算出答案</h3>
+          <ol class="nl-empty-steps nl-empty-big">
+            <li><b>貼上題目</b><span>把題目貼到左邊，或點「試試看」的範例。</span></li>
+            <li><b>按「讀取題目」</b><span>這裡會列出系統讀到的數字，請對一下有沒有讀錯。</span></li>
+            <li><b>按「算出答案」</b><span>馬上看到最好的做法，以及能賺多少或省多少。</span></li>
           </ol>
-          <p class="nl-empty-note">在「自訂模型」與「範本庫」分頁，右邊顯示的是目前模型的求解結果；在這個分頁，題目要先解析、再套用，才會被求解。</p>
         </div>
         <section class="nl-result-section" id="nl-result-section" hidden>
           <div id="nl-result"></div>
